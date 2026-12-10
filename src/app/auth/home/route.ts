@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 
+import { personalEdition } from "@/lib/edition"
 import { requestOrigin } from "@/lib/origin"
 import { createClient } from "@/lib/supabase/server"
 
@@ -13,6 +14,7 @@ export async function GET(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser()
+  if (personalEdition && (!user || user.id !== process.env.SUBCANVAS_OWNER_ID)) return NextResponse.redirect(`${origin}/device`)
   if (!user) return NextResponse.redirect(`${origin}/login`)
 
   const { data: first } = await supabase

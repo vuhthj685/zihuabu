@@ -1,3 +1,4 @@
+import { personalEdition } from "@/lib/edition"
 import { getTranslations } from "@/lib/i18n/server"
 import { cookies } from "next/headers"
 
@@ -81,7 +82,7 @@ export async function AppShell({
         // locked. For the others, the role decides, and creating the project
         // still checks everything.
         canCreate: current ? canEdit : hasRole(role, "editor"),
-        canPublish: hasRole(role, "admin"),
+        canPublish: !personalEdition && hasRole(role, "admin"),
         privateLimit: current ? privateDocumentLimit(plan) : null,
         projects,
         more: row.projects.length > SIDEBAR_SECTION_PROJECT_LIMIT,

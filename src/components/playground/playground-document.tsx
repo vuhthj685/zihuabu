@@ -2,7 +2,6 @@
 
 import { useTranslations } from "@/lib/i18n/client"
 import Link from "next/link"
-import { useSyncExternalStore } from "react"
 
 import { DocumentBreadcrumb, type Crumb } from "@/components/document-breadcrumb"
 import { DocumentTitle } from "@/components/editor/document-title"
@@ -24,11 +23,10 @@ const VISITOR = { id: "visitor", name: "You", color: userColor("visitor") }
 export function PlaygroundDocument({ path, via }: { path: string[]; via: string[] }) {
   const translate = useTranslations()
 
-  const { index, example } = usePlayground()
+  const { seed, example } = usePlayground()
+  const find = (id: string) => seed.documents.find((document) => document.id === id)
   const project = playgroundProject(example)
   const addresses = useProjectAddresses()
-  // Read again whenever a document is renamed, given an icon, or made.
-  useSyncExternalStore(index.store.subscribe!, index.version, () => 0)
 
   const [, segment, permalinkId] = path
   const id =
@@ -36,10 +34,10 @@ export function PlaygroundDocument({ path, via }: { path: string[]; via: string[
       ? permalinkId
       : segment
         ? addresses.idForCode(codeFromSegment(segment) ?? "")
-        : index.topDocumentId
-  const document = id ? index.find(id) : null
+        : seed.topDocumentId
+  const document = id ? find(id) : null
 
-  if (!document || document.deleted)
+  if (!document)
     return (
       <main className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
         <p className="font-heading text-xl font-semibold">{translate("Nothing here")}</p>
@@ -54,23 +52,23 @@ export function PlaygroundDocument({ path, via }: { path: string[]; via: string[
   let trail: Crumb[]
   if (via.length)
     trail = via.flatMap((code) => {
-      const entry = index.find(addresses.idForCode(code) ?? "")
-      return entry ? [{ id: entry.id, title: entry.title, icon: entry.icon }] : []
+      const entry = find(addresses.idForCode(code) ?? "")
+      return entry ? [{ id: entry.id, title: entry.title, icon: null }] : []
     })
   else {
     trail = []
-    for (let at = document.parentId && index.find(document.parentId); at; at = at.parentId && index.find(at.parentId))
-      trail.unshift({ id: at.id, title: at.title, icon: at.icon })
+    for (let at = document.parentId && find(document.parentId); at; at = at.parentId && find(at.parentId))
+      trail.unshift({ id: at.id, title: at.title, icon: null })
   }
   const trailIds = trail.map((crumb) => crumb.id)
 
   const breadcrumb = (
     <DocumentBreadcrumb
-      projectName={example.name}
+      projectName={translate(example.name)}
       projectIcon={null}
       trail={trail}
       current={document.title}
-      currentIcon={document.icon}
+      currentIcon={null}
     />
   )
   const title = (compact: boolean) => (
@@ -79,8 +77,8 @@ export function PlaygroundDocument({ path, via }: { path: string[]; via: string[
       project={project}
       documentId={document.id}
       title={document.title}
-      icon={document.icon}
-      editable
+      icon={null}
+      editable={false}
       compact={compact}
     />
   )
@@ -92,7 +90,7 @@ export function PlaygroundDocument({ path, via }: { path: string[]; via: string[
         <WhiteboardDocument
           key={document.id}
           documentId={document.id}
-          editable
+          editable={false}
           context={{ ...context, whiteboardId: document.id }}
           user={VISITOR}
           repository={null}
@@ -107,7 +105,7 @@ export function PlaygroundDocument({ path, via }: { path: string[]; via: string[
       <TextDocument
         key={document.id}
         documentId={document.id}
-        editable
+        editable={false}
         user={VISITOR}
         context={context}
         page={{ breadcrumb, title: title(false) }}

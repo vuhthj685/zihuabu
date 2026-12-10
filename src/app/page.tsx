@@ -7,6 +7,7 @@ import { HeroCanvas } from "@/components/landing/hero-canvas"
 import { Wordmark } from "@/components/logo"
 import { buttonVariants } from "@/components/ui/button"
 import { billingConfigured } from "@/lib/billing/stripe"
+import { personalEdition } from "@/lib/edition"
 import { WORKSPACE_HOME } from "@/lib/home"
 import { legalDetails } from "@/lib/legal"
 import { agentSignInAvailable } from "@/lib/mcp/sign-in"
@@ -17,7 +18,7 @@ import { cn } from "@/lib/utils"
 export async function generateMetadata() {
   const translate = await getTranslations()
   return {
-    title: { absolute: translate("Subcanvas: turn a GitHub repo into a diagram you can click into") },
+    title: { absolute: personalEdition ? translate("Subcanvas") : translate("Subcanvas: turn a GitHub repo into a diagram you can click into") },
   }
 }
 
@@ -64,6 +65,36 @@ const USES = [
 
 export default async function Home() {
   const translate = await getTranslations()
+
+  if (personalEdition) {
+    return (
+      <main id="main" className="flex flex-1 flex-col">
+        <header className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-4 px-6 py-5">
+          <Wordmark />
+          <nav className="flex flex-wrap items-center gap-2 text-sm">
+            <LanguageSwitcher />
+            <Link href="/auth/home" className={buttonVariants({ variant: "ghost", size: "sm" })}>{translate("Open my workspace")}</Link>
+            <a href={SOURCE_URL} className={buttonVariants({ variant: "ghost", size: "sm" })}>{translate("Source code")}</a>
+          </nav>
+        </header>
+        <section className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-10 px-6 py-10 sm:py-20 lg:grid-cols-2">
+          <div className="grid gap-5">
+            <h1 className="font-heading text-4xl font-semibold tracking-tight sm:text-6xl">
+              {translate("Open a box to see the whiteboard inside")}
+            </h1>
+            <p className="max-w-md text-lg text-graphite">
+              {translate("Organize a process in layers. Open any box or connection to see its own whiteboard or notes.")}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Link href="/try" className={buttonVariants()}>{translate("View examples")}</Link>
+              <Link href="/try/productivity" className={buttonVariants({ variant: "outline" })}>{translate("View course example")}</Link>
+            </div>
+          </div>
+          <HeroCanvas />
+        </section>
+      </main>
+    )
+  }
 
   const supabase = await createClient()
   const [

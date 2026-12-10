@@ -1,3 +1,4 @@
+import { personalEdition } from "@/lib/edition"
 import { getTranslations } from "@/lib/i18n/server"
 import { EyeOff, Globe, Lock } from "lucide-react"
 import Link from "next/link"
@@ -40,7 +41,7 @@ export default async function OrgPage({ params, searchParams }: PageProps<"/[org
   const resume = resumed ? { repository: resumed, connected } : null
   const { supabase, org, canEdit, role, plan } = await getOrgContext(slug)
   // Making a project public takes an admin, at creation too.
-  const canPublish = hasRole(role, "admin")
+  const canPublish = !personalEdition && hasRole(role, "admin")
   const privateLimit = privateDocumentLimit(plan)
 
   const { data: projects } = await supabase

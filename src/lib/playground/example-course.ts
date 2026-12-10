@@ -8,6 +8,7 @@ import { uuidV5 } from "@/lib/whiteboard/description-document"
 import { edgeSides } from "@/lib/whiteboard/sides"
 import { edgesMap, nodesMap, toYMap, type ColorKey, type OpenMode } from "@/lib/whiteboard/schema"
 
+import { COURSE_NOTES, COURSE_TITLES } from "./example-course.zh"
 import type { PlaygroundSeed, SeedDocument } from "./seed"
 
 // The note-taking playground's example (/try/productivity): a course, Psych
@@ -227,7 +228,9 @@ const MEMORY_ARROWS: Arrow[] = [
   ["Retrieval", "Spaced repetition", "practice it"],
 ]
 
-export async function courseSeed(): Promise<PlaygroundSeed> {
+export async function courseSeed(chinese = false): Promise<PlaygroundSeed> {
+  const namespace = "628173ef-f9b0-4881-ad52-a7edd4d98f58"
+  const titleOf = (title: string) => chinese ? COURSE_TITLES[title] ?? title : title
   const documents: SeedDocument[] = []
   const contents: Record<string, string> = {}
   const encode = (change: (doc: Y.Doc) => void) => {
@@ -238,8 +241,8 @@ export async function courseSeed(): Promise<PlaygroundSeed> {
   // A page that belongs to a box or an arrow, with the id the app gives it.
   const describe = async (whiteboardId: string, objectId: string, title: string, markdown: string) => {
     const id = await uuidV5(whiteboardId, objectId)
-    documents.push({ id, type: "text", kind: "description", title, parentId: whiteboardId, parentObjectId: objectId })
-    const blocks = await parseMarkdown(markdown)
+    documents.push({ id, type: "text", kind: "description", title: titleOf(title), parentId: whiteboardId, parentObjectId: objectId })
+    const blocks = await parseMarkdown(chinese ? COURSE_NOTES[title] ?? markdown : markdown)
     contents[id] = encode((doc) => applyBlockEdit(doc, { kind: "append", blocks }))
     return id
   }
@@ -252,7 +255,7 @@ export async function courseSeed(): Promise<PlaygroundSeed> {
     arrows: Arrow[],
     inside?: { title: string; whiteboardId: string }
   ) {
-    const ids = new Map(topics.map((topic) => [topic.title, crypto.randomUUID()]))
+    const ids = new Map(await Promise.all(topics.map(async ({ title }) => [title, await uuidV5(id, title)] as const)))
     const nodes: [string, Record<string, unknown>][] = []
     for (const topic of topics) {
       const nodeId = ids.get(topic.title)!
@@ -273,7 +276,7 @@ export async function courseSeed(): Promise<PlaygroundSeed> {
           y: topic.y,
           width: WIDTH,
           height: HEIGHT,
-          title: topic.title,
+          title: titleOf(topic.title),
           color: topic.color,
           shape: "rounded",
           emoji: topic.emoji,
@@ -287,7 +290,7 @@ export async function courseSeed(): Promise<PlaygroundSeed> {
     }
     const edges: [string, Record<string, unknown>][] = []
     for (const [from, to, label, notes] of arrows) {
-      const edgeId = crypto.randomUUID()
+      const edgeId = await uuidV5(id, `edge:${from}:${to}`)
       const held = notes
         ? { docId: await describe(id, edgeId, label, notes), docType: "text", openMode: "panel" }
         : {}
@@ -301,7 +304,7 @@ export async function courseSeed(): Promise<PlaygroundSeed> {
           stroke: "solid",
           direction: "forward",
           color: "default",
-          label,
+          label: titleOf(label),
           ...held,
         },
       ])
@@ -313,15 +316,15 @@ export async function courseSeed(): Promise<PlaygroundSeed> {
     return ids
   }
 
-  const topId = crypto.randomUUID()
-  const memoryId = crypto.randomUUID()
-  documents.push({ id: topId, type: "whiteboard", kind: "standard", title: "Psych 101", parentId: null, parentObjectId: null })
+  const topId = await uuidV5(namespace, "top")
+  const memoryId = await uuidV5(namespace, "memory")
+  documents.push({ id: topId, type: "whiteboard", kind: "standard", title: titleOf("Psych 101"), parentId: null, parentObjectId: null })
   const topIds = await board(topId, TOPICS, TOP_ARROWS, { title: "Memory", whiteboardId: memoryId })
   documents.push({
     id: memoryId,
     type: "whiteboard",
     kind: "standard",
-    title: "Memory",
+    title: titleOf("Memory"),
     parentId: topId,
     parentObjectId: topIds.get("Memory")!,
   })

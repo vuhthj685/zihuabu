@@ -2,6 +2,7 @@ import "server-only"
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js"
 
+import { personalEdition } from "@/lib/edition"
 import { createAnonymousClient } from "@/lib/supabase/anonymous"
 import type { Database } from "@/lib/supabase/database.types"
 
@@ -48,6 +49,7 @@ export async function identify(token: string): Promise<Caller | null> {
   const { claims } = data
   // An anonymous key is a JWT too, with role "anon" and no subject.
   if (claims.role !== "authenticated" || !claims.sub) return null
+  if (personalEdition && claims.sub !== process.env.SUBCANVAS_OWNER_ID) return null
   // Supabase Auth does not bind a token to one resource (RFC 8707), so the
   // audience cannot name this server. What can be checked is that the token
   // was issued by this project, for its signed-in users.

@@ -129,7 +129,8 @@ export async function importRepository(
 export async function drawRepository(
   provider: RepositoryProvider,
   reference: RepositoryReference,
-  ids: { orgId: string; projectId: string; userId: string }
+  ids: { orgId: string; projectId: string; userId: string },
+  idFor?: (key: string) => Promise<string>
 ) {
   const gathered = await gather(provider, reference)
   const { repository } = gathered
@@ -139,7 +140,7 @@ export async function drawRepository(
     ref: repository.ref,
     commit: repository.commit,
   }
-  return { ...(await draw(gathered, source, ids)), warnings: gathered.warnings }
+  return { ...(await draw(gathered, source, ids, idFor)), warnings: gathered.warnings }
 }
 
 async function write(
@@ -255,11 +256,12 @@ type DocumentRow = Database["public"]["Tables"]["documents"]["Insert"]
 async function draw(
   { boards, documents }: { boards: PlannedBoard[]; documents: Map<string, Blocks> },
   source: ProjectSource,
-  { orgId, projectId, userId }: { orgId: string; projectId: string; userId: string }
+  { orgId, projectId, userId }: { orgId: string; projectId: string; userId: string },
+  idFor: (key: string) => Promise<string> = async () => crypto.randomUUID()
 ) {
   const rows: DocumentRow[] = []
   const contents: Parameters<typeof writeNewDocuments>[1] = []
-  const boardIds = new Map(boards.map((board) => [board.folder, crypto.randomUUID()]))
+  const boardIds = new Map(await Promise.all(boards.map(async (board) => [board.folder, await idFor(`board:${board.folder}`)] as const)))
   // Where each nested whiteboard lives: the node that opens it.
   const homes = new Map<string, { documentId: string; objectId: string }>()
   const startedAt = Date.now()
@@ -295,13 +297,13 @@ async function draw(
     // One width per whiteboard, so rows and columns line up.
     const width = Math.max(...boxes.map((node) => nodeWidth(node.title, node.path)))
     const height = DEFAULT_SIZE.plain.height!
-    const nodeIds = new Map(board.nodes.map((node) => [node.key, crypto.randomUUID()]))
+    const nodeIds = new Map(await Promise.all(board.nodes.map(async (node) => [node.key, await idFor(`node:${board.folder}:${node.key}`)] as const)))
     const positions = layoutBoard(
       boxes.map((node) => ({ id: node.key, width, height })),
       board.edges
     )
 
-    const nodes = board.nodes.map((node) => {
+    const nodes = await Promise.all(board.nodes.map(async (node) => {
       const id = nodeIds.get(node.key)!
       if (node.key === HEADING_KEY)
         return [id, { kind: "text", x: 0, y: -headingHeight(node.description) - HEADING_GAP, width: HEADING_WIDTH, title: node.title, description: node.description, color: "default" }] as const
@@ -312,7 +314,7 @@ async function draw(
         held = { docId: boardIds.get(node.holds.folder)!, docType: "whiteboard", openMode: "navigate" }
       } else if (node.holds?.kind === "readme") {
         const blocks = documents.get(node.holds.file.path)!
-        const docId = crypto.randomUUID()
+        const docId = await idFor(`note:${board.folder}:${node.key}`)
         const documentSource: DocumentSource = { ...source, path: node.holds.file.path }
         rows.push(
           row({
@@ -329,11 +331,11 @@ async function draw(
       }
 
       return [id, { kind: "plain", ...positions.get(node.key)!, width, height, title: node.title, description: node.description, color: node.color ?? "default", shape: node.shape ?? "rectangle", path: node.path, ...held }] as const
-    })
+    }))
 
     const edges = await Promise.all(
-      board.edges.map(async (edge) => {
-        const id = crypto.randomUUID()
+      board.edges.map(async (edge, index) => {
+        const id = await idFor(`edge:${board.folder}:${index}`)
         const box = (key: string) => ({ ...positions.get(key)!, width, height })
         let held: { docId: string; docType: "text"; openMode: "panel" } | null = null
         if (edge.description) {

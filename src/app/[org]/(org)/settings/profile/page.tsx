@@ -1,3 +1,4 @@
+import { personalEdition } from "@/lib/edition"
 import { getTranslations } from "@/lib/i18n/server"
 import { Check, KeyRound, Mail, Minus } from "lucide-react"
 import Link from "next/link"
@@ -112,7 +113,7 @@ export default async function ProfilePage({ params }: PageProps<"/[org]/settings
   return (
     <main id="main" className="flex w-full max-w-3xl flex-col gap-8">
       <PageHeader
-        eyebrow="Your account"
+        eyebrow={translate("Your account")}
         title={translate("Profile")}
         description={translate("Who you are to the people you work with. It is the same in every workspace you belong to.")}
       />
@@ -133,6 +134,11 @@ export default async function ProfilePage({ params }: PageProps<"/[org]/settings
         />
       </SettingsSection>
 
+      {personalEdition ? (
+        <SettingsSection id="profile-devices" title={translate("Device access")}>
+          <Link href="/device" className={buttonVariants({ variant: "outline", size: "sm" })}>{translate("Add a device")}</Link>
+        </SettingsSection>
+      ) : (
       <SettingsSection
         id="profile-sign-in"
         title={translate("Signing in")}
@@ -143,11 +149,11 @@ export default async function ProfilePage({ params }: PageProps<"/[org]/settings
         }
       >
         <ul className="-my-3 divide-y divide-rule">
-          <Method icon={Mail} label={translate("Email link")} detail="A sign-in link sent to your email always works." on />
+          <Method icon={Mail} label={translate("Email link")} detail={translate("A sign-in link sent to your email always works.")} on />
           <Method
             icon={KeyRound}
             label={translate("Password")}
-            detail={hasPassword ? "Set" : "Not set"}
+            detail={translate(hasPassword ? "Set" : "Not set")}
             on={Boolean(hasPassword)}
             action={
               <Link
@@ -163,12 +169,14 @@ export default async function ProfilePage({ params }: PageProps<"/[org]/settings
               key={provider}
               icon={PROVIDER_ICONS[provider]}
               label={PROVIDER_LABELS[provider]}
-              detail={connected ? "Connected" : "Not connected"}
+              detail={translate(connected ? "Connected" : "Not connected")}
               on={connected}
             />
           ))}
         </ul>
       </SettingsSection>
+
+      )}
 
       {agents && (
         <SettingsSection

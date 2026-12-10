@@ -51,3 +51,6 @@ scripts/demo/out/
 # development
 /.shots/
 /.cache/
+
+# Generated corresponding source for personal deployments.
+/public/source/

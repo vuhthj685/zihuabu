@@ -84,10 +84,10 @@ export function normalizeStack(stack: string | null | undefined) {
 // a reported route is a real address and is not kept.
 export const STATIC_SEGMENTS = new Set([
   ".well-known", "admin", "agents", "api", "appearance", "auth", "billing", "callback", "connect", "consent", "cron", "d",
-  "daily-summary", "documents", "embed.svg", "errors", "export", "general", "github", "home", "invite", "login",
+  "daily-summary", "device", "documents", "embed.svg", "errors", "export", "general", "github", "home", "invite", "login",
   "markdown", "mcp", "media", "members", "mermaid", "oauth", "oauth-protected-resource", "onboarding", "p", "password",
   "playground", "privacy", "productivity", "profile", "projects", "release", "seed", "settings", "stripe", "svg", "terms",
-  "trash", "try", "webhook",
+  "trash", "try", "webhook", "zh",
 ])
 
 const PARAM = /^\[{1,2}(?:\.\.\.)?[A-Za-z0-9_]+\]{1,2}$/

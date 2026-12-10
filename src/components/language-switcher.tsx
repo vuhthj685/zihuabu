@@ -42,7 +42,7 @@ export function LanguageSwitcher() {
         onChange={(event) => change(event.target.value)}
       >
         <option value="zh-CN" lang="zh-CN">简体中文</option>
-        <option value="en" lang="en">English</option>
+        <option value="en" lang={locale}>{t("English")}</option>
       </select>
     </label>
   )
@@ -56,7 +56,7 @@ export function LanguageMenu() {
       <DropdownMenuLabel>{t("Language")}</DropdownMenuLabel>
       <DropdownMenuRadioGroup value={locale} onValueChange={change} aria-label={t("Language")}>
         <DropdownMenuRadioItem value="zh-CN" disabled={pending} lang="zh-CN">简体中文</DropdownMenuRadioItem>
-        <DropdownMenuRadioItem value="en" disabled={pending} lang="en">English</DropdownMenuRadioItem>
+        <DropdownMenuRadioItem value="en" disabled={pending} lang={locale}>{t("English")}</DropdownMenuRadioItem>
       </DropdownMenuRadioGroup>
     </DropdownMenuGroup>
   )

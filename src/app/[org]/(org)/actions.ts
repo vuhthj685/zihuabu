@@ -1,5 +1,6 @@
 "use server"
 
+import { personalEdition } from "@/lib/edition"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 
@@ -23,7 +24,7 @@ export async function createProject(
   _prev: FormState,
   formData: FormData
 ): Promise<FormState> {
-  const visibility = formData.get("visibility") === "public" ? "public" : "private"
+  const visibility = !personalEdition && formData.get("visibility") === "public" ? "public" : "private"
 
   const supabase = await createClient()
   const {
@@ -63,7 +64,7 @@ export async function importFromGitHub(
     orgId: org.id,
     userId: user.id,
     repository: String(formData.get("repository") ?? ""),
-    makePublic: formData.get("public") === "on",
+    makePublic: !personalEdition && formData.get("public") === "on",
   })
   if ("error" in outcome) return outcome
 

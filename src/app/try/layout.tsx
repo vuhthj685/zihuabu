@@ -6,7 +6,7 @@ export async function generateMetadata() {
   const translate = await getTranslations()
   return {
     title: translate("Playground"),
-    description: translate("Try Subcanvas without an account: an example system design, or a course laid out as notes, whose boxes open into whiteboards and pages, kept in your browser."),
+    description: translate("Open the read-only examples to explore nested whiteboards and notes."),
   }
 }
 

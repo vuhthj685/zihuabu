@@ -27,6 +27,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover"
+import { personalEdition } from "@/lib/edition"
 import { embedSnippet } from "@/lib/embed"
 import { projectHref } from "@/lib/navigation"
 
@@ -169,7 +170,7 @@ export function ShareProject({
             </Button>
           )}
           {/* While taken down, making it public would change nothing. */}
-          {canChange ? (
+          {canChange && !personalEdition ? (
             (isPublic || !takenDown) && (
               <Button variant="ghost" size="sm" className="justify-start" onClick={() => setConfirming(true)}>
                 {isPublic ? <Lock /> : <Globe />}

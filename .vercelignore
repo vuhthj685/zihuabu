@@ -1,0 +1,11 @@
+.env*
+!.env.example
+.next
+node_modules
+test-results
+playwright-report
+e2e/.auth
+public/source
+*.pem
+supabase/.temp
+supabase/.branches

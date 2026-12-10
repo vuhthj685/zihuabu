@@ -1,3 +1,5 @@
+> **子画布个人版** · [中文部署、设备授权与备份说明](docs/子画布部署与备份.md)
+
 # Subcanvas
 
 **Turn a GitHub repo into a diagram you can click into.** Paste a GitHub repository, public or private, and each main folder becomes a box with its README inside; a box opens into the folders within it. Then draw the rest: any box or arrow can hold its own whiteboard or a page of notes, as many levels deep as you need.

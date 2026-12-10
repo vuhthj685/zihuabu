@@ -750,6 +750,9 @@ export type Database = {
         }[]
       }
       delete_old_errors: { Args: never; Returns: number }
+      consume_device_link: { Args: { p_user_id: string; p_token_hash: string }; Returns: boolean }
+      enable_personal_deployment: { Args: never; Returns: undefined }
+      issue_device_link: { Args: { p_user_id: string; p_token_hash: string }; Returns: undefined }
       discard_import: { Args: { p_project_id: string }; Returns: undefined }
       document_ancestors: {
         Args: { p_document_id: string }

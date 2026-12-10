@@ -3,6 +3,7 @@ import { notFound } from "next/navigation"
 import { cache } from "react"
 
 import { requireUser, signedOut } from "@/lib/auth"
+import { personalEdition } from "@/lib/edition"
 import { readOrgAccess } from "@/lib/org-access"
 import type { Database } from "@/lib/supabase/database.types"
 import { createClient } from "@/lib/supabase/server"
@@ -30,6 +31,7 @@ export const findOrgContext = cache(async (slug: string) => {
     if (!signedOut(error)) throw error
     return null
   }
+  if (personalEdition && user.id !== process.env.SUBCANVAS_OWNER_ID) return null
   return loadOrg(supabase, user, slug)
 })
 

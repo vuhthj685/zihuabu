@@ -1,8 +1,22 @@
-import type { NextRequest } from "next/server"
+import { NextResponse, type NextRequest } from "next/server"
+
+import { personalEdition } from "@/lib/edition"
 
 import { updateSession } from "@/lib/supabase/proxy"
 
 export async function proxy(request: NextRequest) {
+  if (personalEdition) {
+    const path = request.nextUrl.pathname
+    if (path === "/" || path === "/try" || path.startsWith("/try/") || path.startsWith("/source/") || path === "/device" || path === "/api/device") {
+      return NextResponse.next()
+    }
+    if (path === "/login" || path.startsWith("/invite/") || path === "/auth/password" || path === "/auth/callback") {
+      const target = request.nextUrl.clone()
+      target.pathname = "/device"
+      target.search = ""
+      return NextResponse.redirect(target, request.method === "GET" ? 307 : 303)
+    }
+  }
   return updateSession(request)
 }
 

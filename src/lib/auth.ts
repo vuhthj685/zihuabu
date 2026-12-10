@@ -1,6 +1,7 @@
 import { isAuthApiError, isAuthSessionMissingError, type AuthError } from "@supabase/supabase-js"
 import { redirect } from "next/navigation"
 
+import { personalEdition } from "@/lib/edition"
 import { WORKSPACE_HOME } from "@/lib/home"
 import { createClient } from "@/lib/supabase/server"
 
@@ -42,9 +43,11 @@ export async function requireUser(next: string) {
     error,
   } = await supabase.auth.getUser()
 
+  if (personalEdition && user && user.id !== process.env.SUBCANVAS_OWNER_ID) redirect("/device")
   if (!user) {
     // Thrown, the error page offers to try again.
     if (!signedOut(error)) throw error
+    if (personalEdition) redirect("/device")
     redirect(`/login?next=${encodeURIComponent(next)}`)
   }
 

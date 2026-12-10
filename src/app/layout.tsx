@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Bricolage_Grotesque, Geist, Geist_Mono } from "next/font/google";
 import { ThemeProvider } from "next-themes";
+import { personalEdition } from "@/lib/edition";
 import { LanguageProvider } from "@/lib/i18n/client";
 import { getLocale } from "@/lib/i18n/server";
 import { translate } from "@/lib/i18n/messages";
@@ -27,12 +28,14 @@ const geistMono = Geist_Mono({
 
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getLocale();
+  const brand = translate(locale, "Subcanvas");
+  const origin = process.env.SUBCANVAS_ORIGIN ?? (personalEdition ? "http://localhost:3000" : "https://subcanvas.app");
   return {
-    metadataBase: new URL("https://subcanvas.app"),
-    title: { default: "Subcanvas", template: "%s · Subcanvas" },
+    metadataBase: new URL(origin),
+    title: { default: brand, template: `%s · ${brand}` },
     description:
       translate(locale, "Turn a GitHub repo into a diagram you can click into: a box for each main folder, its README inside. Any box or arrow can hold its own whiteboard or a page of notes. Open source."),
-    openGraph: { siteName: "Subcanvas", type: "website", locale: locale === "zh-CN" ? "zh_CN" : "en_US" },
+    openGraph: { siteName: brand, type: "website", locale: locale === "zh-CN" ? "zh_CN" : "en_US" },
   };
 }
 

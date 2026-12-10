@@ -4,10 +4,12 @@
 // migration `canvas_media`, which repeats these numbers: Storage enforces
 // them, this file only says no sooner and in plainer words.
 
+import { personalEdition } from "@/lib/edition"
+
 export type MediaType = "image" | "video"
 
 const MB = 1024 * 1024
-export const MEDIA_MAX_BYTES: Record<MediaType, number> = { image: 10 * MB, video: 100 * MB }
+export const MEDIA_MAX_BYTES: Record<MediaType, number> = { image: 10 * MB, video: (personalEdition ? 50 : 100) * MB }
 export const MEDIA_BUCKETS: Record<MediaType, string> = { image: "media-images", video: "media-videos" }
 
 // SVG is left out on purpose. It is a document that can carry script, the

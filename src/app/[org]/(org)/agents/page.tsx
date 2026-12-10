@@ -4,6 +4,7 @@ import Link from "next/link"
 
 import { PageHeader } from "@/components/page-header"
 import { buttonVariants } from "@/components/ui/button"
+import { personalEdition } from "@/lib/edition"
 import { EXAMPLE_PROMPTS } from "@/lib/mcp/example-prompts"
 import {
   claudeCodeCommand,
@@ -86,6 +87,7 @@ export default async function AgentsPage({ params }: PageProps<"/[org]/agents">)
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Client name="Claude Code" wide>
+          {!personalEdition && <>
           <p>
             {translate("Install the Subcanvas plugin. It brings the server and a skill for drawing whiteboards people can read. Then type") + " "}<code className="font-mono">/mcp</code>{translate("in Claude Code and sign in.")}
           </p>
@@ -97,6 +99,7 @@ export default async function AgentsPage({ params }: PageProps<"/[org]/agents">)
               {translate("The plugin connects to subcanvas.app. To connect to this server, run this as well, and turn the plugin's own server off in") + " "}<code className="font-mono">/mcp</code>{translate(". Without the plugin, this alone connects Claude Code.")}
             </p>
           )}
+          </>}
           <CopyField label={translate("the Claude Code command")} value={claudeCodeCommand(url)} />
         </Client>
         <Client name="Codex" wide>
@@ -143,7 +146,7 @@ export default async function AgentsPage({ params }: PageProps<"/[org]/agents">)
         </div>
         <ol className="flex flex-col gap-3">
           {EXAMPLE_PROMPTS.map(({ title, prompt }) => (
-            <PromptField key={title} title={title} prompt={prompt} />
+            <PromptField key={title} title={translate(title)} prompt={translate(prompt)} />
           ))}
         </ol>
       </section>
@@ -158,14 +161,14 @@ export default async function AgentsPage({ params }: PageProps<"/[org]/agents">)
         </div>
         {GROUPS.map((group) => (
           <section key={group} className="flex flex-col gap-2">
-            <h3 className="font-mono text-xs tracking-wide text-graphite uppercase">{group}</h3>
+            <h3 className="font-mono text-xs tracking-wide text-graphite uppercase">{translate(group)}</h3>
             <ul className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
               {tools
                 .filter((tool) => tool.group === group)
                 .map((tool) => (
                   <li key={tool.name} className="flex items-baseline justify-between gap-3">
-                    <span>{tool.title}</span>
-                    <code className="shrink-0 font-mono text-xs text-graphite">{tool.name}</code>
+                    <span>{translate(tool.title)}</span>
+
                   </li>
                 ))}
             </ul>

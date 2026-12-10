@@ -54,7 +54,7 @@ export function AppSidebar({
             {/* Home: the workspace they joined first. */}
             <SidebarMenuButton render={<Link href={WORKSPACE_HOME} />} className="w-auto font-semibold">
               <LogoMark />
-              <span>Subcanvas</span>
+              <span>{translate("Subcanvas")}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

@@ -1,3 +1,4 @@
+import { LocalizedText } from "@/lib/i18n/client"
 import { cn } from "@/lib/utils"
 
 // A sheet inside a sheet.
@@ -14,7 +15,7 @@ export function Wordmark({ className }: { className?: string }) {
   return (
     <span className={cn("flex items-center gap-2 font-heading text-[1.05rem] font-semibold tracking-tight", className)}>
       <LogoMark />
-      Subcanvas
+      <LocalizedText message="Subcanvas" />
     </span>
   )
 }
