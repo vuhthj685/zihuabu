@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 
 import * as operations from "@/lib/documents/operations"
+import { getTranslations } from "@/lib/i18n/server"
 import type { ItemIcon } from "@/lib/item-icon"
 import type { ItemKind } from "@/lib/documents/operations"
 import { documentHref, documentPermalink, projectHref } from "@/lib/navigation"
@@ -34,8 +35,8 @@ export async function createFolder(
   project: ProjectRef,
   parentFolderId: string | null
 ): Promise<ActionResult & { id?: string }> {
-  const supabase = await createClient()
-  return finish(project, await operations.createFolder(supabase, project, parentFolderId))
+  const [supabase, translate] = await Promise.all([createClient(), getTranslations()])
+  return finish(project, await operations.createFolder(supabase, project, parentFolderId, translate("New folder")))
 }
 
 export async function createDocument(
@@ -43,12 +44,12 @@ export async function createDocument(
   type: DocumentType,
   container: Container
 ): Promise<ActionResult> {
-  const supabase = await createClient()
+  const [supabase, translate] = await Promise.all([createClient(), getTranslations()])
   const {
     data: { user },
   } = await supabase.auth.getUser()
 
-  const result = await operations.createDocument(supabase, project, user?.id, type, container)
+  const result = await operations.createDocument(supabase, project, user?.id, type, container, translate("Untitled"))
   if ("error" in result) return result
 
   refresh(project)

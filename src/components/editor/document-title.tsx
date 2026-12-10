@@ -52,7 +52,7 @@ export function DocumentTitle({
   const [, startTransition] = useTransition()
 
   function save() {
-    const next = value.trim() || "Untitled"
+    const next = value.trim() || translate("Untitled")
     setValue(next)
     if (next === title) return
     startTransition(async () => {
@@ -85,7 +85,7 @@ export function DocumentTitle({
   const iconButton = (
     <ItemIconPicker
       icon={icon}
-      name={value || "Untitled"}
+      name={value || translate("Untitled")}
       onChange={changeIcon}
       trigger={
         <button
