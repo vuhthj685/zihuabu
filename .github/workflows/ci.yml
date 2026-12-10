@@ -1,0 +1,284 @@
+name: CI
+
+on:
+  pull_request:
+  # The deploy workflow runs these checks on main before it deploys.
+  workflow_call:
+
+jobs:
+  check:
+    # Pinned: "ubuntu-latest" moves to a new release on GitHub's schedule, and
+    # the database job depends on the image's Docker. Move all runners
+    # (these and the one in deploy.yml) together, on purpose.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ci-placeholder
+
+  # The build is not enough: a dependency can import fine at build time and
+  # fail when the server runs it. Vercel's runtime refuses require() of an
+  # ESM-only package, which once broke /mcp and Import from GitHub in
+  # production while every other check was green. NODE_OPTIONS reproduces
+  # that refusal here.
+  smoke:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.110.0
+      # The stack's images, kept between runs. Each job pulled the whole
+      # stack from a registry that refuses GitHub's shared runners with
+      # "toomanyrequests" on a busy day; loaded from the cache they are
+      # pulled once per CLI version instead.
+      - name: Restore the stack's images
+        id: images
+        uses: actions/cache@v6
+        with:
+          path: /tmp/supabase-images.tar
+          key: supabase-images-2.110.0-${{ runner.os }}
+      - name: Load the images, or note which are already here
+        run: |
+          if [ -f /tmp/supabase-images.tar ]; then docker load -i /tmp/supabase-images.tar; fi
+          docker images -q | sort -u > /tmp/images-before
+      - run: pnpm install --frozen-lockfile
+      # The whole stack, not just the database: every page asks the Auth API
+      # who is signed in, and answers 500 when nothing is listening.
+      # Left to itself the CLI tries three registries for each image (Amazon's,
+      # GitHub's, then Docker Hub). The setup action pins it to GitHub's alone,
+      # which refuses GitHub's own runners with "toomanyrequests" on a busy
+      # day, so the pin is lifted here.
+      - name: Start the stack the server talks to
+        run: |
+          unset SUPABASE_INTERNAL_IMAGE_REGISTRY
+          supabase start -x studio,imgproxy,vector,logflare,supavisor,edge-runtime
+      # The local stack's keys are the same on every machine and grant
+      # nothing anywhere else, so they are printed, not hidden.
+      - name: Build and serve as production does
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+        run: |
+          key=$(supabase status -o env | sed -n 's/^PUBLISHABLE_KEY="\(.*\)"$/\1/p')
+          export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$key"
+          pnpm build
+          # Set so /terms and /privacy render, as they do in production.
+          export LEGAL_OPERATOR="CI" LEGAL_CONTACT="ci@example.test" LEGAL_GOVERNING_LAW="California"
+          NODE_OPTIONS=--no-experimental-require-module pnpm start &
+          for _ in $(seq 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:3000/ && break
+            sleep 2
+          done
+      - name: Every route answers, and none of them 500
+        run: |
+          fail=0
+          check() { # path, expected status
+            actual=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:3000$1")
+            if [ "$actual" = "$2" ]; then
+              echo "ok    $1 -> $actual"
+            else
+              echo "::error::$1 answered $actual, expected $2"
+              fail=1
+            fi
+          }
+          check / 200
+          check /login 200
+          check /terms 200
+          check /privacy 200
+          check /robots.txt 200
+          check /sitemap.xml 200
+          check /favicon.ico 200
+          # The MCP endpoint must reject an unauthenticated call, not fail to
+          # load. A 500 here is the ESM-only import problem.
+          check /mcp 401
+          check /p/00000000-0000-0000-0000-000000000000 404
+          exit $fail
+      # Whatever this job pulled, saved for the next run. Only when the cache
+      # missed: a hit is already complete.
+      - name: Save the images for next time
+        if: always() && steps.images.outputs.cache-hit != 'true'
+        run: |
+          new=$(docker images --format '{{.ID}} {{.Repository}}:{{.Tag}}' | grep -v '<none>' \
+            | awk 'NR==FNR { before[$1]; next } !($1 in before) { print $2 }' /tmp/images-before - | sort -u)
+          if [ -n "$new" ]; then docker save $new -o /tmp/supabase-images.tar; fi
+
+  # The smoke job proves every page answers. This one proves the app works:
+  # a browser signs up, makes a whiteboard, and finds what it drew still
+  # there after a reload, which is the only way to see Yjs reach Postgres
+  # and come back. Same stack, same build, same runtime flag as above.
+  e2e:
+    runs-on: ubuntu-24.04
+    # The server's own mail (invites, abuse reports, the operator's emails)
+    # goes to the stack's Mailpit, whose SMTP port config.toml exposes, and
+    # the specs read it back from Mailpit's API as they do sign-in links. Set
+    # for the whole job: the server sends by them and the specs check what it
+    # sent. CRON_SECRET lets the daily summary's spec call its route; it
+    # guards nothing here.
+    env:
+      SMTP_HOST: 127.0.0.1
+      SMTP_PORT: 54325
+      EMAIL_FROM: Subcanvas <hello@subcanvas.test>
+      ABUSE_EMAIL: abuse@example.test
+      OPERATOR_EMAIL: operator@example.test
+      CRON_SECRET: ci-cron-secret
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.110.0
+      # The stack's images, kept between runs. Each job pulled the whole
+      # stack from a registry that refuses GitHub's shared runners with
+      # "toomanyrequests" on a busy day; loaded from the cache they are
+      # pulled once per CLI version instead.
+      - name: Restore the stack's images
+        id: images
+        uses: actions/cache@v6
+        with:
+          path: /tmp/supabase-images.tar
+          key: supabase-images-2.110.0-${{ runner.os }}
+      - name: Load the images, or note which are already here
+        run: |
+          if [ -f /tmp/supabase-images.tar ]; then docker load -i /tmp/supabase-images.tar; fi
+          docker images -q | sort -u > /tmp/images-before
+      - run: pnpm install --frozen-lockfile
+      # Chromium only: the suite tests this app, not browser differences.
+      - name: Install the browser the tests drive
+        run: pnpm exec playwright install --with-deps chromium
+      # The billing specs pay at Stripe's checkout in a sandbox and need its
+      # events forwarded back; the Stripe CLI does the forwarding. Without
+      # the sandbox secrets below those specs skip themselves.
+      - name: Install the Stripe CLI
+        run: |
+          curl -fsSL -o /tmp/stripe.deb \
+            https://github.com/stripe/stripe-cli/releases/download/v1.40.2/stripe_1.40.2_linux_amd64.deb
+          sudo dpkg -i /tmp/stripe.deb
+          stripe version
+      # Left to itself the CLI tries three registries for each image (Amazon's,
+      # GitHub's, then Docker Hub). The setup action pins it to GitHub's alone,
+      # which refuses GitHub's own runners with "toomanyrequests" on a busy
+      # day, so the pin is lifted here.
+      - name: Start the stack the server talks to
+        run: |
+          unset SUPABASE_INTERNAL_IMAGE_REGISTRY
+          supabase start -x studio,imgproxy,vector,logflare,supavisor,edge-runtime
+      - name: Build and serve as production does
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          # Sandbox values, or empty: with them the server sells the plan and
+          # the billing specs run; without them billing is off and they skip.
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY_SANDBOX }}
+          STRIPE_PRICE_ID: ${{ secrets.STRIPE_PRICE_ID_SANDBOX }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET_SANDBOX }}
+        run: |
+          key=$(supabase status -o env | sed -n 's/^PUBLISHABLE_KEY="\(.*\)"$/\1/p')
+          export NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY="$key"
+          # The server's own key, for billing; the local stack's is public.
+          export SUPABASE_SECRET_KEY=$(supabase status -o env | sed -n 's/^SECRET_KEY="\(.*\)"$/\1/p')
+          pnpm build
+          export LEGAL_OPERATOR="CI" LEGAL_CONTACT="ci@example.test" LEGAL_GOVERNING_LAW="California"
+          NODE_OPTIONS=--no-experimental-require-module pnpm start --port 3310 &
+          # A development server beside it, for the GitHub import spec: the
+          # fixture repositories it imports (e2e/fixtures/github) are read
+          # only by a development server. See e2e/support/import.ts. It has a
+          # GitHub App that exists nowhere, for Connect GitHub
+          # (e2e/support/github-app.ts).
+          (
+            eval "$(node e2e/support/github-app-env.mjs)"
+            SUBCANVAS_IMPORT_FIXTURES="$PWD/e2e/fixtures/github" exec pnpm dev --port 3410
+          ) &
+          # localhost, not 127.0.0.1: see the note in playwright.config.ts.
+          for _ in $(seq 60); do
+            curl -fsS -o /dev/null http://localhost:3310/ && break
+            sleep 2
+          done
+          for _ in $(seq 60); do
+            curl -fsS -o /dev/null http://localhost:3410/login && break
+            sleep 2
+          done
+      # The config reuses the server already listening rather than building
+      # a second time.
+      - run: pnpm test:e2e
+        env:
+          # The billing fixture spawns `stripe listen` itself with these.
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY_SANDBOX }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET_SANDBOX }}
+          E2E_BILLING: "1"
+      - name: The report, when something failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+      # Whatever this job pulled, saved for the next run. Only when the cache
+      # missed: a hit is already complete.
+      - name: Save the images for next time
+        if: always() && steps.images.outputs.cache-hit != 'true'
+        run: |
+          new=$(docker images --format '{{.ID}} {{.Repository}}:{{.Tag}}' | grep -v '<none>' \
+            | awk 'NR==FNR { before[$1]; next } !($1 in before) { print $2 }' /tmp/images-before - | sort -u)
+          if [ -n "$new" ]; then docker save $new -o /tmp/supabase-images.tar; fi
+
+  database:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: supabase/setup-cli@v3
+        with:
+          # Pinned so generated types do not change under us. Keep in step
+          # with the CLI used locally.
+          version: 2.110.0
+      # The stack's images, kept between runs. Each job pulled the whole
+      # stack from a registry that refuses GitHub's shared runners with
+      # "toomanyrequests" on a busy day; loaded from the cache they are
+      # pulled once per CLI version instead.
+      - name: Restore the stack's images
+        id: images
+        uses: actions/cache@v6
+        with:
+          path: /tmp/supabase-images.tar
+          key: supabase-images-2.110.0-${{ runner.os }}
+      - name: Load the images, or note which are already here
+        run: |
+          if [ -f /tmp/supabase-images.tar ]; then docker load -i /tmp/supabase-images.tar; fi
+          docker images -q | sort -u > /tmp/images-before
+      # The registry pin is lifted for the reason given in the smoke job.
+      - run: |
+          unset SUPABASE_INTERNAL_IMAGE_REGISTRY
+          supabase db start
+          supabase test db
+      - name: Generated types match the migrations
+        run: |
+          unset SUPABASE_INTERNAL_IMAGE_REGISTRY # this pulls one more image
+          supabase gen types typescript --local > src/lib/supabase/database.types.ts
+          git diff --exit-code -- src/lib/supabase/database.types.ts \
+            || { echo "::error::Run 'pnpm db:types' and commit the result."; exit 1; }
+      # Whatever this job pulled, saved for the next run. Only when the cache
+      # missed: a hit is already complete.
+      - name: Save the images for next time
+        if: always() && steps.images.outputs.cache-hit != 'true'
+        run: |
+          new=$(docker images --format '{{.ID}} {{.Repository}}:{{.Tag}}' | grep -v '<none>' \
+            | awk 'NR==FNR { before[$1]; next } !($1 in before) { print $2 }' /tmp/images-before - | sort -u)
+          if [ -n "$new" ]; then docker save $new -o /tmp/supabase-images.tar; fi

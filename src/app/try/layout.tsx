@@ -1,0 +1,17 @@
+import { getTranslations } from "@/lib/i18n/server"
+
+import { Playground } from "@/components/playground/playground"
+
+export async function generateMetadata() {
+  const translate = await getTranslations()
+  return {
+    title: translate("Playground"),
+    description: translate("Try Subcanvas without an account: an example system design, or a course laid out as notes, whose boxes open into whiteboards and pages, kept in your browser."),
+  }
+}
+
+// Kept across the playground's pages, so moving between them keeps the
+// documents open (components/playground).
+export default function PlaygroundLayout({ children }: { children: React.ReactNode }) {
+  return <Playground>{children}</Playground>
+}

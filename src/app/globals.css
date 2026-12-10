@@ -1,0 +1,479 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* BlockNote's shadcn view ships Tailwind classes that must be scanned. */
+@source "../../node_modules/@blocknote/shadcn";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --font-heading: var(--font-display);
+  --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-ink: var(--ink);
+  --color-graphite: var(--graphite);
+  --color-rule: var(--rule);
+  --color-blueline: var(--blueline);
+  --color-cobalt: var(--cobalt);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Subcanvas: "Sheets".
+   Every document is a sheet of paper, and going inside something puts a new
+   sheet on the stack. Cool paper, navy ink, drafting "non-photo blue" for the
+   grid and sheet edges, and one cobalt reserved for what you can act on.
+   Red is never decorative: it only ever means destructive.
+   The dark theme is neutral, white to black, with no blue in the surfaces:
+   cobalt is the only color left on the page. */
+:root {
+  --paper: #f4f6fa;
+  --sheet: #ffffff;
+  --ink: #10162f;
+  --graphite: #59627a;
+  --rule: #dde3ee;
+  --blueline: #9ccbe8;
+  --cobalt: #2447f9;
+
+  --background: var(--sheet);
+  --foreground: var(--ink);
+  --card: var(--sheet);
+  --card-foreground: var(--ink);
+  --popover: var(--sheet);
+  --popover-foreground: var(--ink);
+  --primary: var(--cobalt);
+  --primary-foreground: #ffffff;
+  --secondary: #eaeef6;
+  --secondary-foreground: var(--ink);
+  --muted: #eef1f7;
+  --muted-foreground: var(--graphite);
+  --accent: #e8edfb;
+  --accent-foreground: var(--ink);
+  --destructive: #d92d3a;
+  --border: var(--rule);
+  --input: #cfd7e6;
+  --ring: var(--cobalt);
+  --chart-1: #2447f9;
+  --chart-2: #12a594;
+  --chart-3: #e2a336;
+  --chart-4: #8e4ec6;
+  --chart-5: #d6409f;
+  --radius: 0.5rem;
+  --sidebar: var(--paper);
+  --sidebar-foreground: var(--ink);
+  --sidebar-primary: var(--cobalt);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e3e9f5;
+  --sidebar-accent-foreground: var(--ink);
+  --sidebar-border: var(--rule);
+  --sidebar-ring: var(--cobalt);
+
+  /* How far the sheets behind a node peek out. */
+  --stack-offset: 4px;
+
+  /* A whiteboard color written as text (a text node's heading, a group's
+     label). The pencil strokes in lib/whiteboard/schema.ts are border colors
+     and are too light to read as words; these are at least 4.5:1 on paper. */
+  --pencil-red-text: #ce2c31;
+  --pencil-orange-text: #bd4b00;
+  --pencil-yellow-text: #946800;
+  --pencil-green-text: #1f7d54;
+  --pencil-teal-text: #007a6a;
+  --pencil-blue-text: #0b68cb;
+  --pencil-purple-text: #8145b5;
+  --pencil-pink-text: #c2298a;
+}
+
+.dark {
+  /* One surface. Light has white sheets on cool paper; two near-blacks side
+     by side only look mismatched, so here rules do the separating. */
+  --paper: #171717;
+  --sheet: #171717;
+  --ink: #ededed;
+  --graphite: #a1a1a1;
+  --rule: #333333;
+  /* No blue here: the grid and sheet edges are a gray that still reads. */
+  --blueline: #525252;
+  --cobalt: #5379ff;
+
+  /* One step above the sheet, so menus and popovers lift off it. */
+  --popover: #1f1f1f;
+  --primary-foreground: #0a0a0a;
+  --secondary: #262626;
+  --muted: #1f1f1f;
+  --accent: #2e2e2e;
+  --destructive: #ff6b76;
+  --input: #666666;
+  --sidebar-primary-foreground: #0a0a0a;
+  --sidebar-accent: #262626;
+
+  --pencil-red-text: #ff8f8c;
+  --pencil-orange-text: #ffa057;
+  --pencil-yellow-text: #f5c542;
+  --pencil-green-text: #46d08e;
+  --pencil-teal-text: #2fd0b5;
+  --pencil-blue-text: #70b8ff;
+  --pencil-purple-text: #c99bf5;
+  --pencil-pink-text: #ff8dcc;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-paper text-foreground;
+  }
+  html {
+    @apply font-sans;
+  }
+  html[lang="zh-CN"] {
+    --font-sans: var(--font-geist-sans), "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  html[lang="zh-CN"] :is(h1, h2) {
+    font-family: var(--font-display), var(--font-sans);
+    letter-spacing: normal;
+  }
+  h1,
+  h2 {
+    font-family: var(--font-display), var(--font-geist-sans), sans-serif;
+    letter-spacing: -0.015em;
+  }
+}
+
+/* The signature: something that contains a document is drawn as a stack of
+   sheets. Two offset outlines behind the element, made of shadows so they
+   take no layout space. --stack-edge is the outline color. */
+@utility sheet-stack {
+  --stack-edge: var(--rule);
+  box-shadow:
+    var(--stack-offset) var(--stack-offset) 0 -1px var(--sheet),
+    var(--stack-offset) var(--stack-offset) 0 0 var(--stack-edge),
+    calc(var(--stack-offset) * 2) calc(var(--stack-offset) * 2) 0 -1px var(--sheet),
+    calc(var(--stack-offset) * 2) calc(var(--stack-offset) * 2) 0 0 var(--stack-edge);
+}
+
+/* A short drill-in when arriving inside something. */
+@keyframes sheet-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@utility animate-sheet-enter {
+  animation: sheet-enter 220ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+/* React Flow's own chrome, in our materials. */
+.react-flow {
+  --xy-background-color: var(--paper);
+  --xy-controls-button-background-color: var(--sheet);
+  --xy-controls-button-background-color-hover: var(--muted);
+  --xy-controls-button-color: var(--ink);
+  --xy-controls-button-border-color: var(--rule);
+  --xy-controls-box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  --xy-selection-background-color: color-mix(in oklch, var(--cobalt) 8%, transparent);
+  --xy-selection-border: 1px solid var(--cobalt);
+  --xy-connectionline-stroke: var(--cobalt);
+}
+.react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 0.6rem;
+}
+/* An arrow's label, and the code and document marks beside it, are drawn
+   above every node, a selected one included (React Flow raises those to
+   1000): a label under a box reads as half a word. The embed picture
+   draws them last for the same reason (render-svg.ts). */
+.react-flow__edgelabel-renderer {
+  z-index: 1001;
+}
+/* On a locked whiteboard, or for a reader, nothing on the canvas offers to
+   be changed. The handles stay in the layout, since arrows are drawn from
+   where they are measured. */
+.react-flow[data-locked] .react-flow__resize-control {
+  display: none;
+}
+.react-flow[data-locked] .react-flow__handle {
+  visibility: hidden;
+  pointer-events: none;
+}
+/* A node takes the pointer where it is drawn, not across its whole box: the
+   empty corners of a diamond and the inside of a group (a frame with nothing
+   in it) belong to whatever is underneath. React Flow sets pointer-events on
+   the box inline, hence !important; the painted parts opt back in
+   (components/whiteboard/nodes.tsx), and so do the resize controls here. */
+.react-flow__node-wb-plain,
+.react-flow__node-wb-group {
+  pointer-events: none !important;
+}
+.react-flow__node-wb-plain .react-flow__resize-control,
+.react-flow__node-wb-group .react-flow__resize-control {
+  pointer-events: auto;
+}
+
+/* BlockNote's chrome, in our materials. Its own themes are a different
+   white and a different near-black. */
+html .bn-root[data-color-scheme] {
+  --bn-colors-editor-background: var(--sheet);
+  --bn-colors-editor-text: var(--ink);
+  --bn-colors-menu-background: var(--popover);
+  --bn-colors-menu-text: var(--popover-foreground);
+  --bn-colors-tooltip-background: var(--ink);
+  --bn-colors-tooltip-text: var(--sheet);
+  --bn-colors-hovered-background: var(--accent);
+  --bn-colors-hovered-text: var(--accent-foreground);
+  --bn-colors-selected-background: var(--accent);
+  --bn-colors-selected-text: var(--accent-foreground);
+  --bn-colors-disabled-background: var(--muted);
+  --bn-colors-disabled-text: var(--graphite);
+  --bn-colors-border: var(--rule);
+  --bn-colors-side-menu: var(--graphite);
+}
+
+/* The blocks a text document has beyond BlockNote's own
+   (components/editor/blocks). */
+
+/* Callout: the whole block is the box, so that blocks nested under it sit
+   inside it. A coloured one takes BlockNote's block colour; an uncoloured
+   one is a sheet of paper ruled round. */
+/* A React block sits inside a renderer element, one level below the block. */
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"]) {
+  --sc-callout: var(--paper);
+  margin-block: 0.25rem;
+  padding: 0.375rem 0.75rem 0.375rem 0.375rem;
+  border-radius: var(--radius-md);
+  background-color: var(--sc-callout);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color]) {
+  box-shadow: none;
+}
+/* The box carries the colour, so nested blocks share it; the text's own
+   strip does not repaint it. BlockNote's block colours in the light theme,
+   and the same hues as tints of the sheet in the dark one. */
+.bn-block-content[data-content-type="callout"][data-background-color] {
+  background-color: transparent;
+}
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="gray"]) { --sc-callout: #ebeced; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="brown"]) { --sc-callout: #e9e5e3; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="red"]) { --sc-callout: #fbe4e4; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="orange"]) { --sc-callout: #f6e9d9; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="yellow"]) { --sc-callout: #fbf3db; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="green"]) { --sc-callout: #ddedea; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="blue"]) { --sc-callout: #ddebf1; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="purple"]) { --sc-callout: #eae4f2; }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="pink"]) { --sc-callout: #f4dfeb; }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="gray"]) { --sc-callout: color-mix(in oklab, #9b9a97 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="brown"]) { --sc-callout: color-mix(in oklab, #64473a 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="red"]) { --sc-callout: color-mix(in oklab, #e03e3e 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="orange"]) { --sc-callout: color-mix(in oklab, #d9730d 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="yellow"]) { --sc-callout: color-mix(in oklab, #dfab01 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="green"]) { --sc-callout: color-mix(in oklab, #4d6461 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="blue"]) { --sc-callout: color-mix(in oklab, #0b6e99 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="purple"]) { --sc-callout: color-mix(in oklab, #6940a5 28%, var(--sheet)); }
+.dark .bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"][data-background-color="pink"]) { --sc-callout: color-mix(in oklab, #ad1a72 28%, var(--sheet)); }
+.bn-block:has(> .react-renderer > .bn-block-content[data-content-type="callout"]) > .bn-block-group {
+  margin-left: 2.25rem;
+}
+.sc-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  width: 100%;
+}
+.sc-callout-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-sm);
+}
+button.sc-callout-icon:hover {
+  background-color: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+button.sc-callout-icon:focus-visible,
+button.sc-equation-view:focus-visible,
+.sc-inline-equation:focus-visible,
+a.sc-bookmark:focus-visible,
+.sc-toc a:focus-visible {
+  outline: 2px solid var(--cobalt);
+  outline-offset: 1px;
+}
+.sc-callout-text {
+  flex: 1;
+  min-width: 0;
+  padding-top: 0.125rem;
+}
+
+/* Equations. */
+.sc-equation {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 100%;
+}
+.sc-equation-view {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.5rem;
+  overflow-x: auto;
+  border-radius: var(--radius-md);
+}
+.sc-equation-view .katex-display {
+  margin: 0;
+}
+button.sc-equation-view:hover,
+button.sc-equation-view[aria-expanded="true"] {
+  background-color: color-mix(in oklab, var(--ink) 5%, transparent);
+}
+.sc-equation-empty {
+  color: var(--graphite);
+  font-size: 0.875rem;
+}
+.sc-equation-source {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.sc-inline-equation {
+  display: inline;
+  padding-inline: 0.125rem;
+  border-radius: 0.25rem;
+}
+button.sc-inline-equation:hover,
+.sc-inline-equation-open {
+  background-color: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+
+/* Bookmarks. */
+.bn-shadcn .bn-editor a.sc-bookmark,
+.sc-bookmark {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  padding: 0.625rem 0.875rem;
+  color: inherit;
+  text-decoration: none;
+  background-color: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+}
+.bn-shadcn .bn-editor a.sc-bookmark:hover {
+  background-color: var(--paper);
+  border-color: var(--blueline);
+}
+.sc-bookmark-title {
+  overflow: hidden;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sc-bookmark-description {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--graphite);
+  font-size: 0.8125rem;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.sc-bookmark-host {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  overflow: hidden;
+  color: var(--graphite);
+  font-size: 0.75rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sc-bookmark-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+/* Table of contents. */
+.sc-toc {
+  width: 100%;
+}
+.sc-toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sc-toc li {
+  margin-block: 0.125rem;
+}
+.bn-shadcn .bn-editor .sc-toc a {
+  color: var(--graphite);
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+}
+.bn-shadcn .bn-editor .sc-toc a:hover {
+  color: var(--cobalt);
+  text-decoration-color: currentColor;
+}
+.sc-toc-empty {
+  color: var(--graphite);
+  font-size: 0.875rem;
+}
+
+/* A document's card in a text document is a link, and BlockNote draws links
+   in the browser's blue with an underline; the card keeps its own look. */
+.bn-shadcn .bn-editor a.sc-document-link {
+  color: inherit;
+  text-decoration: none;
+}
