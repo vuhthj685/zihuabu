@@ -1,11 +1,17 @@
 import { expect, test, type Page } from "@playwright/test"
 
-import { addNode, breadcrumb, clickNode, closePanel, inspector, nodeLabelled, whiteboardTools } from "./support/app"
-import { openInside } from "./support/canvas"
+import { breadcrumb, clickNode, closePanel, inspector, nodeLabelled, whiteboardTools } from "./support/app"
 
-// The playground (app/try): the real whiteboard and pages with no account,
-// kept in the visitor's browser (lib/playground), opening on the example
-// the import draws from lib/playground/example-repository.ts.
+// The public examples use the real canvas and page viewers without writing
+// anything to the visitor's browser or the owner's database.
+async function openInside(page: Page, title: string) {
+  await page.locator(".react-flow__node").filter({ has: page.getByText(title, { exact: true }) }).dblclick()
+  await expect(breadcrumb(page)).toContainText(title)
+}
+
+test.beforeEach(async ({ context, baseURL }) => {
+  await context.addCookies([{ name: "subcanvas-language", value: "en", url: baseURL! }])
+})
 
 // Every request the browser makes to Supabase. The playground makes none.
 function watchSupabase(page: Page) {
@@ -20,22 +26,19 @@ function watchSupabase(page: Page) {
 test("a visitor tries it from the landing page: goes inside a box and reads what another holds", async ({ page }) => {
   const supabase = watchSupabase(page)
   await page.goto("/")
-  await page.getByRole("link", { name: "Try it without an account" }).click()
+  await page.getByRole("link", { name: /^(Try it without an account|View examples)$/ }).click()
   await page.waitForURL("/try")
 
   await expect(nodeLabelled(page, "Payments")).toBeVisible()
   await expect(nodeLabelled(page, "Ledger")).toBeVisible()
-  // Nothing here keeps pictures or videos.
-  await whiteboardTools(page).getByRole("button", { name: "Add", exact: true }).click()
-  await expect(page.getByRole("menuitem", { name: "Box", exact: true })).toBeVisible()
-  await expect(page.getByRole("menuitem", { name: "Picture or video" })).toHaveCount(0)
-  await page.keyboard.press("Escape")
+  await expect(whiteboardTools(page).getByRole("button", { name: "Add", exact: true })).toHaveCount(0)
+  await expect(page.getByText("View only", { exact: true })).toBeVisible()
 
   await openInside(page, "Web app")
   await expect(breadcrumb(page)).toContainText("Web app")
   await expect(nodeLabelled(page, "Checkout")).toBeVisible()
 
-  // A box's README is a page in the panel, there to edit.
+  // A box's README is readable in the side panel.
   await clickNode(page, "Storefront")
   await expect(inspector(page)).toContainText("Product pages and search.")
   await expect(inspector(page).getByRole("button", { name: "Detach" })).toHaveCount(0)
@@ -49,25 +52,21 @@ test("a visitor tries it from the landing page: goes inside a box and reads what
   expect(supabase).toEqual([])
 })
 
-test("what a visitor adds is still there after a reload, until they start over", async ({ page }) => {
+test("switching languages translates the open example and retains its address after reload", async ({ page }) => {
   await page.goto("/try")
-  await expect(nodeLabelled(page, "Payments")).toBeVisible()
+  await openInside(page, "Web app")
+  await openInside(page, "Checkout")
+  const address = page.url()
 
-  await addNode(page, "Search")
-  const panel = inspector(page)
-  await panel.getByRole("button", { name: "New whiteboard inside" }).click()
-  await expect(panel.getByText("A whiteboard. Click to go inside.")).toBeVisible()
+  await page.getByRole("combobox", { name: "Language", exact: true }).selectOption("zh-CN")
+  await expect(nodeLabelled(page, "收货地址")).toBeVisible()
+  await expect(page).toHaveURL(address)
 
   await page.reload()
-  await expect(nodeLabelled(page, "Search")).toBeVisible()
-  await openInside(page, "Search")
-  await expect(page.getByText("Nothing here yet")).toBeVisible()
-
-  await page.getByRole("button", { name: "Start over" }).click()
-  await page.getByRole("button", { name: "Delete and start over" }).click()
-  await page.waitForURL("/try")
-  await expect(nodeLabelled(page, "Payments")).toBeVisible()
-  await expect(nodeLabelled(page, "Search")).toHaveCount(0)
+  await expect(nodeLabelled(page, "收货地址")).toBeVisible()
+  await page.getByRole("combobox", { name: "语言", exact: true }).selectOption("en")
+  await expect(nodeLabelled(page, "Shipping address")).toBeVisible()
+  await expect(page).toHaveURL(address)
 })
 
 // The note-taking example (lib/playground/example-course.ts), a project of

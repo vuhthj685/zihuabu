@@ -9,7 +9,7 @@ import type { Peer } from "./supabase-provider"
 
 const EMPTY_PEERS: Peer[] = []
 
-// One provider, and so one Y.Doc, per document id no matter how many
+// One provider, and so one Y.Doc, per store and document id no matter how many
 // components show that document. This keeps the side panel and the full page
 // in step (R5.4). Release is delayed so a remount does not reconnect. The
 // document store says where a document is kept (lib/documents/store.tsx).
@@ -22,7 +22,7 @@ type Entry = {
   releaseTimer: ReturnType<typeof setTimeout> | null
 }
 
-const entries = new Map<string, Entry>()
+const storeEntries = new WeakMap<DocumentStore, Map<string, Entry>>()
 const registryListeners = new Set<() => void>()
 
 function subscribeRegistry(listener: () => void) {
@@ -37,6 +37,11 @@ function notifyRegistry() {
 }
 
 function acquire(store: DocumentStore, documentId: string, readOnly: boolean) {
+  let entries = storeEntries.get(store)
+  if (!entries) {
+    entries = new Map()
+    storeEntries.set(store, entries)
+  }
   let entry = entries.get(documentId)
   if (!entry) {
     entry = {
@@ -52,9 +57,10 @@ function acquire(store: DocumentStore, documentId: string, readOnly: boolean) {
   entry.refs++
 }
 
-function release(documentId: string) {
-  const entry = entries.get(documentId)
-  if (!entry || --entry.refs > 0) return
+function release(store: DocumentStore, documentId: string) {
+  const entries = storeEntries.get(store)
+  const entry = entries?.get(documentId)
+  if (!entries || !entry || --entry.refs > 0) return
   entry.releaseTimer = setTimeout(() => {
     entry.provider.destroy()
     entries.delete(documentId)
@@ -66,12 +72,12 @@ export function useDocumentSync(documentId: string, readOnly: boolean) {
   const store = useDocumentStore()
   useEffect(() => {
     acquire(store, documentId, readOnly)
-    return () => release(documentId)
+    return () => release(store, documentId)
   }, [store, documentId, readOnly])
 
   const getProvider = useCallback(
-    () => entries.get(documentId)?.provider ?? null,
-    [documentId]
+    () => storeEntries.get(store)?.get(documentId)?.provider ?? null,
+    [store, documentId]
   )
   return useSyncExternalStore(subscribeRegistry, getProvider, () => null)
 }

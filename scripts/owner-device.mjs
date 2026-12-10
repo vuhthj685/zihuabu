@@ -5,6 +5,8 @@ import { createClient } from "@supabase/supabase-js"
 const { NEXT_PUBLIC_SUPABASE_URL: url, SUPABASE_SECRET_KEY: key, SUBCANVAS_ORIGIN: origin, SUBCANVAS_OWNER_ID: id } = process.env
 if (!url || !key || !origin) throw new Error("Set the database URL, server key and site origin.")
 const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+const activated = await admin.rpc("enable_personal_deployment")
+if (activated.error) throw activated.error
 let userId = id
 if (!userId) {
   const email = process.argv[2]
@@ -15,8 +17,6 @@ if (!userId) {
   console.log(`SUBCANVAS_OWNER_ID=${userId}`)
 }
 
-const activated = await admin.rpc("enable_personal_deployment")
-if (activated.error) throw activated.error
 const token = randomBytes(32).toString("base64url")
 const issued = await admin.rpc("issue_device_link", {
   p_user_id: userId,
