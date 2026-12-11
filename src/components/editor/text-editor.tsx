@@ -72,8 +72,42 @@ function picturesNotImages<T>(value: T): T {
 // names the group for what it holds.
 const EMBEDS_GROUP = "Pictures and more"
 
+const chineseEmbeds = "图片和附件"
+const chineseBasics = "基础"
+const chineseDictionary: typeof zh & { multi_column: typeof multiColumnLocales.zh } = {
+  ...zh,
+  slash_menu: {
+    ...zh.slash_menu,
+    numbered_list: { ...zh.slash_menu.numbered_list, title: "编号列表", subtext: "按顺序给各项编号" },
+    bullet_list: { ...zh.slash_menu.bullet_list, title: "项目符号列表", subtext: "用圆点列出各项" },
+    check_list: { ...zh.slash_menu.check_list, title: "待办清单", subtext: "可以逐项勾选完成" },
+    quote: { ...zh.slash_menu.quote, group: chineseBasics },
+    divider: { ...zh.slash_menu.divider, subtext: "用横线分隔上下内容", group: chineseBasics },
+    table: { ...zh.slash_menu.table, subtext: "插入表格", group: chineseBasics },
+    image: { ...zh.slash_menu.image, group: chineseEmbeds },
+    video: { ...zh.slash_menu.video, group: chineseEmbeds },
+    file: { ...zh.slash_menu.file, title: "附件", subtext: "插入文件附件", group: chineseEmbeds },
+  },
+  placeholders: { ...zh.placeholders, default: "直接输入正文，或输入「/」插入内容", toggleListItem: "折叠项" },
+  file_blocks: { ...zh.file_blocks, add_button_text: { ...zh.file_blocks.add_button_text, file: "添加附件" } },
+  toggle_blocks: { ...zh.toggle_blocks, add_block_button: "点击添加子项" },
+  side_menu: { ...zh.side_menu, add_block_label: "插入内容" },
+  formatting_toolbar: {
+    ...zh.formatting_toolbar,
+    nest: { ...zh.formatting_toolbar.nest, tooltip: "增加缩进" },
+    unnest: { ...zh.formatting_toolbar.unnest, tooltip: "减少缩进" },
+    align_justify: { ...zh.formatting_toolbar.align_justify, tooltip: "两端对齐" },
+    file_caption: { tooltip: "编辑说明", input_placeholder: "输入说明" },
+  },
+  file_panel: {
+    upload: { ...zh.file_panel.upload, title: "本地文件", upload_error: "添加文件失败，请重试。" },
+    embed: { ...zh.file_panel.embed, title: "通过链接添加", url_placeholder: "输入文件链接" },
+  },
+  multi_column: multiColumnLocales.zh,
+}
+
 function dictionary(locale: Locale) {
-  if (locale === "zh-CN") return { ...zh, multi_column: multiColumnLocales.zh }
+  if (locale === "zh-CN") return chineseDictionary
   const words = picturesNotImages(en)
   const slashMenu = Object.fromEntries(
     Object.entries(words.slash_menu).map(([key, item]) => [

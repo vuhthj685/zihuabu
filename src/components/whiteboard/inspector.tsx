@@ -88,7 +88,7 @@ export function Inspector({
           holds: its page, written at full length. */}
       <header className="sticky top-0 z-10 flex items-center gap-2 border-b border-rule bg-sheet/95 px-4 py-2.5 backdrop-blur">
         <span className="shrink-0 rounded-[5px] border border-rule px-1.5 py-px font-mono text-[10px] tracking-wide text-graphite uppercase">
-          {what}
+          {translate(what)}
         </span>
         {editable ? (
           <NameField selection={selection} onNodeChange={onNode} onEdgeChange={onEdge} />
@@ -125,7 +125,7 @@ export function Inspector({
                 </Button>
               }
             />
-            <TooltipContent>{translate("Delete {0}", KEYS.remove)}</TooltipContent>
+            <TooltipContent>{translate("Delete {0}", translate(KEYS.remove))}</TooltipContent>
           </Tooltip>
         )}
         <Button variant="ghost" size="icon-sm" aria-label={translate("Close panel")} onClick={onClose}>
@@ -495,7 +495,7 @@ function MediaFields({
           <Field
             label={translate("Alt text")}
             htmlFor="wb-alt"
-            hint={`What this ${node.mediaType === "video" ? "video" : "picture"} shows, for someone who cannot see it.`}
+            hint={node.mediaType === "video" ? "What this video shows, for someone who cannot see it." : "What this picture shows, for someone who cannot see it."}
           >
             <Textarea
               id="wb-alt"
@@ -710,13 +710,14 @@ function Field({
   hint?: string
   children: React.ReactNode
 }) {
+  const translate = useTranslations()
   return (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={htmlFor} className="text-xs text-graphite">
         {label}
       </Label>
       {children}
-      {hint && <p className="text-xs text-graphite/80">{hint}</p>}
+      {hint && <p className="text-xs text-graphite/80">{translate(hint)}</p>}
     </div>
   )
 }
@@ -777,8 +778,8 @@ function ColorField({ value, onChange }: { value: ColorKey; onChange: (color: Co
             type="button"
             role="radio"
             aria-checked={value === key}
-            aria-label={COLORS[key].label}
-            title={COLORS[key].label}
+            aria-label={translate(COLORS[key].label)}
+            title={translate(COLORS[key].label)}
             onClick={() => onChange(key)}
             className={cn(
               "size-7 rounded-md border outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:scale-100",

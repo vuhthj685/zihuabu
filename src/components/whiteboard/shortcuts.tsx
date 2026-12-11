@@ -68,6 +68,7 @@ function shortcuts(): { heading: string; items: Shortcut[] }[] {
 }
 
 function Keys({ keys }: { keys: string[][] }) {
+  const translate = useTranslations()
   return (
     <span className="flex shrink-0 flex-wrap justify-end gap-1">
       {keys.map((combination) => (
@@ -77,7 +78,7 @@ function Keys({ keys }: { keys: string[][] }) {
               key={key}
               className="rounded-[4px] border border-rule bg-paper px-1 font-sans text-[11px] leading-4 text-ink"
             >
-              {key}
+              {translate(key)}
             </kbd>
           ))}
         </span>

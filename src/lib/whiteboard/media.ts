@@ -5,6 +5,7 @@
 // them, this file only says no sooner and in plainer words.
 
 import { personalEdition } from "@/lib/edition"
+import type { Translator } from "@/lib/i18n/messages"
 
 export type MediaType = "image" | "video"
 
@@ -62,13 +63,19 @@ export function mediaTypeOfName(name: string) {
 
 export type MediaFormat = { mediaType: MediaType; extension: string }
 
-export function classifyMedia(file: { type: string; size: number }): MediaFormat | { error: string } {
+export function classifyMedia(file: { type: string; size: number }, translate?: Translator): MediaFormat | { error: string } {
   const format = FORMATS[file.type]
-  if (!format) return { error: "is not a picture or video that can be added (PNG, JPEG, WebP, GIF, AVIF, MP4, WebM, MOV)." }
-  if (file.size > MEDIA_MAX_BYTES[format.mediaType])
+  if (!format) {
+    const message = "is not a picture or video that can be added (PNG, JPEG, WebP, GIF, AVIF, MP4, WebM, MOV)."
+    return { error: translate?.(message) ?? message }
+  }
+  if (file.size > MEDIA_MAX_BYTES[format.mediaType]) {
+    const limit = MEDIA_MAX_BYTES[format.mediaType] / MB
+    const label = format.mediaType === "image" ? "picture" : "video"
     return {
-      error: `is larger than the ${MEDIA_MAX_BYTES[format.mediaType] / MB} MB a ${format.mediaType === "image" ? "picture" : "video"} can be.`,
+      error: translate?.("is larger than the {0} MB a {1} can be.", limit, translate(label)) ?? `is larger than the ${limit} MB a ${label} can be.`,
     }
+  }
   return format
 }
 

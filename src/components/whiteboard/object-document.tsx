@@ -12,7 +12,6 @@ import { useShowRefusal } from "@/components/limit-refusal"
 import { TextDocument } from "@/components/editor/text-document"
 import type { EditorUser } from "@/components/editor/text-editor"
 import { Button } from "@/components/ui/button"
-import { releasedWords } from "@/lib/documents/held"
 import { useDocumentStore } from "@/lib/documents/store"
 import { useProjectAddresses } from "@/components/project-addresses"
 import { useDocumentMeta } from "@/lib/use-document-meta"
@@ -94,7 +93,8 @@ export function ObjectDocument({
       if ("error" in result) return showRefusal(result)
       onChange({ docId: null, docType: null })
       if (result.released) {
-        toast(releasedWords(result.released))
+        const { title, type } = result.released
+        toast(translate("“{0}” is now a {1} of its own under this whiteboard, in the project tree.", title, translate(type === "text" ? "page" : "whiteboard")))
         router.refresh()
       }
     })
@@ -172,7 +172,7 @@ export function ObjectDocument({
         </p>
       ) : meta.trashed ? (
         <p className="px-4 text-sm text-muted-foreground">
-          “{meta.title}{translate("” is in the trash, or inside something that is. Restore it to see it here.")}
+          {translate("“{0}” is in the trash, or inside something that is. Restore it to see it here.", meta.title)}
         </p>
       ) : meta.type === "text" && openMode !== "panel" ? (
         <button

@@ -41,6 +41,7 @@ function TexField({
   onDone: () => void
   inline: boolean
 }) {
+  const translate = useTranslations()
   const field = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     field.current?.focus()
@@ -52,7 +53,7 @@ function TexField({
       ref={field}
       value={value}
       spellCheck={false}
-      aria-label="TeX"
+      aria-label={translate("TeX")}
       placeholder={inline ? "e^{i\\pi} + 1 = 0" : "\\int_0^1 x^2 \\, dx = \\frac{1}{3}"}
       rows={inline ? 1 : 3}
       className="min-h-0 font-mono text-sm"
@@ -138,7 +139,7 @@ function InlineEquation({ latex, editable, onChange }: { latex: string; editable
   const face = shown ? (
     <Rendered latex={shown} displayMode={false} />
   ) : (
-    <span className="sc-equation-empty">TeX</span>
+    <span className="sc-equation-empty">{translate("TeX")}</span>
   )
   if (!editable) return <span className="sc-inline-equation">{face}</span>
 

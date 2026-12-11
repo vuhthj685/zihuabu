@@ -8,7 +8,7 @@ import { addProject, type BrowserDocument, type BrowserProject } from "./databas
 // A fresh copy of the selected-language example belongs to each visitor.
 export async function newSample(locale: Locale) {
   const words = locale === "zh-CN"
-    ? { project: "客户订单示例", main: "客户下单流程", child: "报价细节", mainNodes: ["收到询价", "制作报价", "确认收款", "打包发货"], childNodes: ["确认需求", "核算费用", "发送报价"] }
+    ? { project: "订单处理示例", main: "订单处理流程", child: "报价流程", mainNodes: ["收到询价", "制作报价", "确认收款", "安排发货"], childNodes: ["确认需求", "核算成本", "发送报价单"] }
     : { project: "Customer order example", main: "Order workflow", child: "Quote details", mainNodes: ["Receive inquiry", "Prepare quote", "Confirm payment", "Ship order"], childNodes: ["Confirm requirements", "Calculate cost", "Send quote"] }
   const mainId = crypto.randomUUID()
   const childId = crypto.randomUUID()

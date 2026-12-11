@@ -76,7 +76,7 @@ export function WhiteboardEdge({
                 {hasIcon && (
                   <span
                     role="img"
-                    aria-label={translate("Icon: {0}", iconLabel(wb.icon))}
+                    aria-label={translate("Icon: {0}", translate(iconLabel(wb.icon) ?? "Icon"))}
                     className="flex"
                     style={{ color: wb.color === "default" ? undefined : COLORS[wb.color].text }}
                   >

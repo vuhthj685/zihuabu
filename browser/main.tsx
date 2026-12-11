@@ -15,6 +15,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { WhiteboardDocument } from "@/components/whiteboard/whiteboard-document"
 import { DocumentStoreProvider } from "@/lib/documents/store"
 import { LanguageProvider, useLocale, useTranslations } from "@/lib/i18n/client"
+import { hasTranslation } from "@/lib/i18n/messages"
 import { codeFromSegment, parseVia } from "@/lib/navigation"
 import { userColor } from "@/lib/user-color"
 import "../src/app/globals.css"
@@ -64,7 +65,7 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
   const project = section === "workspace" ? projects?.find((item) => item.id === projectId) : undefined
   const missingProject = section === "workspace" && projects && !project
 
-  async function start(task: () => Promise<BrowserProject>) {
+  async function start(task: () => Promise<BrowserProject>, fallback = "This browser could not save the changes.") {
     if (busy) return
     setError("")
     setBusy(true)
@@ -74,7 +75,7 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
       setName("")
       router.push(`/workspace/${project.id}`)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "This browser could not save the changes.")
+      setError(failure instanceof Error && hasTranslation(failure.message) ? failure.message : fallback)
     } finally { setBusy(false) }
   }
 
@@ -113,7 +114,7 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
         <input ref={chooser} type="file" accept=".zip,application/zip" hidden onChange={(event) => {
           const input = event.currentTarget
           const file = input.files?.[0]
-          if (file) void start(async () => (await import("./project-files")).restoreProject(file)).finally(() => { input.value = "" })
+          if (file) void start(async () => (await import("./project-files")).restoreProject(file), "The project could not be restored.").finally(() => { input.value = "" })
         }} />
         <Button variant="outline" disabled={busy || !projects} onClick={() => chooser.current?.click()}><FileArchive />{t("Restore project ZIP")}</Button>
         <Button variant="outline" disabled={busy || !projects} onClick={() => void start(() => newSample(locale))}><Workflow />{t("Open an editable example")}</Button>
@@ -148,6 +149,7 @@ function ProjectScreen({ initial, route }: { initial: BrowserProject; route: str
 function OpenDocument({ project, route, docs, session }: { project: BrowserProject; route: string; docs: BrowserDocument[]; session: ReturnType<typeof workspace> }) {
   const addresses = useProjectAddresses()
   const t = useTranslations()
+  const locale = useLocale()
   const router = useRouter()
   const [status, setStatus] = useState("")
   const [exporting, setExporting] = useState(false)
@@ -193,8 +195,8 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   async function exportZip() {
     setExporting(true)
     setStatus("")
-    try { await (await import("./project-files")).downloadProject(project); setStatus("Project ZIP saved.") }
-    catch (failure) { setStatus(failure instanceof Error ? failure.message : "The project could not be exported.") }
+    try { await (await import("./project-files")).downloadProject(project, locale); setStatus("Project ZIP saved.") }
+    catch (failure) { setStatus(failure instanceof Error && hasTranslation(failure.message) ? failure.message : "The project could not be exported.") }
     finally { setExporting(false) }
   }
 

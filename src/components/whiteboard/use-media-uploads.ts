@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 
 import { useShowRefusal } from "@/components/limit-refusal"
+import { useLocale, useTranslations } from "@/lib/i18n/client"
 import { classifyMedia, fitMedia, isFreePlanStorageLimit, layoutMedia, mediaPath, type MediaHome } from "@/lib/whiteboard/media"
 import { measureImage, measureVideo, uploadMedia } from "@/lib/whiteboard/media-upload"
 import { rememberLocalMedia } from "@/lib/whiteboard/media-urls"
@@ -34,6 +35,8 @@ export function useMediaUploads({
 }) {
   const { showUpload, updateUpload, addMedia, dropUpload } = wb
   const showRefusal = useShowRefusal()
+  const locale = useLocale()
+  const translate = useTranslations()
 
   // Leaving the whiteboard stops what is still uploading: there would be no
   // canvas left to put it on.
@@ -51,7 +54,7 @@ export function useMediaUploads({
 
       const measured = await Promise.all(
         files.map(async (file) => {
-          const format = classifyMedia(file)
+          const format = classifyMedia(file, translate)
           if ("error" in format) return { file, error: format.error }
           const objectUrl = URL.createObjectURL(file)
           if (format.mediaType === "video") {
@@ -62,13 +65,13 @@ export function useMediaUploads({
           const natural = await measureImage(objectUrl)
           if (natural) return { file, format, natural, preview: objectUrl }
           URL.revokeObjectURL(objectUrl)
-          return { file, error: "could not be read as a picture." }
+          return { file, error: translate("could not be read as a picture.") }
         })
       )
 
       const accepted = measured.flatMap((item) => {
         if (!("error" in item)) return [item]
-        toast.error(`${item.file.name} ${item.error}`)
+        toast.error(locale === "zh-CN" ? translate("Could not add {0}. {1}", item.file.name, item.error) : `${item.file.name} ${item.error}`)
         return []
       })
       const sizes = accepted.map((item) => fitMedia(item.natural))
@@ -107,7 +110,9 @@ export function useMediaUploads({
           const message = error instanceof Error ? error.message : ""
           if (!signal.aborted)
             showRefusal({
-              error: `${item.file.name} was not added. ${message}`.trim(),
+              error: locale === "zh-CN"
+                ? translate("Could not add {0}. {1}", item.file.name, translate(message || "The upload failed. Try again."))
+                : `${item.file.name} was not added. ${message}`.trim(),
               ...(isFreePlanStorageLimit(message) ? { limit: true as const } : {}),
             })
         }
@@ -115,6 +120,6 @@ export function useMediaUploads({
       }
       await Promise.all(Array.from({ length: AT_ONCE }, next))
     },
-    [showUpload, updateUpload, addMedia, dropUpload, home, settle, onAdded, showRefusal]
+    [showUpload, updateUpload, addMedia, dropUpload, home, settle, onAdded, showRefusal, locale, translate]
   )
 }

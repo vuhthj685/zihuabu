@@ -6,6 +6,7 @@ import { MAX_PORTABLE_STATE, portableState, type PortableRows } from "@/lib/expo
 import { readWhiteboard, whiteboardSvg } from "@/lib/export/whiteboard"
 import { buildProjectZip, type ExportSource } from "@/lib/export/zip"
 import { openPortableProject, restoreDocumentState } from "@/lib/import/portable-project"
+import type { Locale } from "@/lib/i18n/locale"
 import { readItemIcon } from "@/lib/item-icon"
 import { toBase64 } from "@/lib/sync/encoding"
 import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
@@ -37,7 +38,7 @@ function textForExport(doc: Doc, title: string, origin: string) {
   return { markdown: [`# ${title}`, ...lines].join("\n\n"), media: [...media.values()], links: {} }
 }
 
-export async function downloadProject(project: BrowserProject) {
+export async function downloadProject(project: BrowserProject, locale: Locale) {
   const origin = location.origin
   const liveFolders = new Map(project.folders.map((folder) => [folder.id, folder]))
   const portable: PortableRows = {
@@ -72,7 +73,7 @@ export async function downloadProject(project: BrowserProject) {
     sign: async (paths) => new Map(paths.map((path) => [path, path])),
     download: async (path) => (await readFile(path)) ?? null,
   }
-  const zip = await buildProjectZip({ source, origin })
+  const zip = await buildProjectZip({ source, origin, browser: { locale, url: location.href.split("#")[0] } })
   if (!zip.restorable) throw new Error("The project ZIP could not be completed. Check whether all attachments are available.")
   const url = URL.createObjectURL(zip.blob)
   const link = document.createElement("a")

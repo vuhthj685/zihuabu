@@ -6,6 +6,7 @@ import { toast } from "sonner"
 
 import { useShowRefusal } from "@/components/limit-refusal"
 import { useDocumentStore } from "@/lib/documents/store"
+import { useLocale, useTranslations } from "@/lib/i18n/client"
 import type { WhiteboardContext } from "@/lib/whiteboard/description-document"
 import type { ObjectsChange } from "@/lib/whiteboard/use-whiteboard"
 
@@ -19,6 +20,8 @@ import { mediaRemoved, mediaReturned, whiteboardOpened } from "./media-release"
 // back (media-release.ts).
 export function useHeldContent(context: WhiteboardContext) {
   const router = useRouter()
+  const locale = useLocale()
+  const translate = useTranslations()
   const showRefusal = useShowRefusal()
   const store = useDocumentStore()
   const { whiteboardId } = context
@@ -48,8 +51,9 @@ export function useHeldContent(context: WhiteboardContext) {
             }
             changed = true
             const one = result.documents.length === 1
-            toast(`${result.documents.map((document) => `“${document.title}”`).join(", ")} ${one ? "is" : "are"} in the trash`, {
-              description: `${one ? "It was" : "They were"} inside what you deleted. Undo brings ${one ? "it" : "them"} back.`,
+            const titles = result.documents.map(({ title }) => translate("“{0}”", title)).join(locale === "zh-CN" ? "、" : ", ")
+            toast(translate(one ? "{0} is in the trash" : "{0} are in the trash", titles), {
+              description: translate(one ? "It was inside what you deleted. Undo brings it back." : "They were inside what you deleted. Undo brings them back."),
             })
           }
         }
@@ -66,6 +70,6 @@ export function useHeldContent(context: WhiteboardContext) {
         if (changed) router.refresh()
       })
     },
-    [router, showRefusal, store, whiteboardId]
+    [locale, router, showRefusal, store, translate, whiteboardId]
   )
 }

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import { COLORS } from "@/lib/whiteboard/colors"
+import { EMOJI_CATEGORIES } from "@/lib/whiteboard/emoji"
+import { ICON_CATEGORIES } from "@/lib/whiteboard/icons"
+import { SHAPE_LABELS } from "@/lib/whiteboard/shapes"
+
 import { selectLocale } from "./locale"
 import { translate } from "./messages"
 import chinese from "./zh-CN.json"
@@ -17,7 +22,7 @@ describe("interface language", () => {
   })
 
   it("keeps inserted document names and the English fallback intact", () => {
-    expect(translate("zh-CN", "Open the whiteboard inside")).toBe("打开子白板")
+    expect(translate("zh-CN", "Open the whiteboard inside")).toBe("打开子画布")
     expect(translate("zh-CN", "Arrow from {0} to {1}", "My board", "验收")).toBe("从 My board 到 验收 的连线")
     expect(translate("en", "Arrow from {0} to {1}", "My board", "验收")).toBe("Arrow from My board to 验收")
     expect(translate("zh-CN", "Quarterly review")).toBe("Quarterly review")
@@ -27,6 +32,19 @@ describe("interface language", () => {
   it("keeps all interpolation parameters in the Chinese catalog", () => {
     for (const [english, simplified] of Object.entries(chinese)) {
       expect(simplified.match(/\{\d+\}/g)?.sort(), english).toEqual(english.match(/\{\d+\}/g)?.sort())
+    }
+  })
+
+  it("localizes the names used for canvas shapes, colors, icons, and emoji", () => {
+    const labels = [
+      ...Object.values(SHAPE_LABELS),
+      ...Object.values(COLORS).map(({ label }) => label),
+      ...ICON_CATEGORIES.flatMap(({ label, icons }) => [label, ...icons.map((icon) => icon.label)]),
+      ...EMOJI_CATEGORIES.flatMap(({ label, emoji }) => [label, ...emoji.map((choice) => choice.words)]),
+    ]
+    for (const label of labels) {
+      expect(translate("zh-CN", label), label).toMatch(/\p{Script=Han}/u)
+      expect(translate("en", label), label).toBe(label)
     }
   })
 })

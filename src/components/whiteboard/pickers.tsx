@@ -1,6 +1,7 @@
 "use client"
 
 import { useTranslations } from "@/lib/i18n/client"
+import type { Translator } from "@/lib/i18n/messages"
 import { ChevronDown, X } from "lucide-react"
 import { useId, useMemo, useState } from "react"
 
@@ -27,7 +28,7 @@ export function ShapeField({ value, onChange }: { value: NodeShape; onChange: (s
   return (
     <div className="flex flex-col gap-1.5">
       <Label className="text-xs text-graphite">
-        {translate("Shape") + " "}<span className="text-ink">{SHAPE_LABELS[value]}</span>
+        {translate("Shape") + " "}<span className="text-ink">{translate(SHAPE_LABELS[value])}</span>
       </Label>
       <div role="radiogroup" aria-label={translate("Shape")} className="flex flex-wrap gap-1.5">
         {NODE_SHAPES.map((shape) => {
@@ -38,8 +39,8 @@ export function ShapeField({ value, onChange }: { value: NodeShape; onChange: (s
               type="button"
               role="radio"
               aria-checked={value === shape}
-              aria-label={SHAPE_LABELS[shape]}
-              title={SHAPE_LABELS[shape]}
+              aria-label={translate(SHAPE_LABELS[shape])}
+              title={translate(SHAPE_LABELS[shape])}
               onClick={() => onChange(shape)}
               className={cn(
                 "flex h-8 w-10 items-center justify-center rounded-md border border-rule text-graphite outline-none transition-colors hover:border-cobalt hover:text-cobalt focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50",
@@ -133,9 +134,9 @@ export function IconGrid({
     () =>
       ICON_CATEGORIES.map((category) => ({
         ...category,
-        icons: category.icons.filter((choice) => matches(query, choice.name, choice.label, choice.keywords)),
+        icons: category.icons.filter((choice) => matches(query, choice.name, choice.label, choice.keywords, translate(choice.label))),
       })).filter((category) => category.icons.length),
-    [query]
+    [query, translate]
   )
   return (
     <>
@@ -155,9 +156,9 @@ export function IconGrid({
                 <button
                   key={choice.name}
                   type="button"
-                  aria-label={choice.label}
+                  aria-label={translate(choice.label)}
                   aria-pressed={value === choice.name}
-                  title={choice.label}
+                  title={translate(choice.label)}
                   onClick={() => onPick(choice.name)}
                   className={cn(CELL, "text-ink")}
                   style={color ? { color } : undefined}
@@ -185,9 +186,9 @@ export function EmojiGrid({ value, onPick }: { value: string | null; onPick: (em
     () =>
       EMOJI_CATEGORIES.map((category) => ({
         ...category,
-        emoji: category.emoji.filter((choice) => matches(query, choice.words)),
+        emoji: category.emoji.filter((choice) => matches(query, choice.words, translate(choice.words))),
       })).filter((category) => category.emoji.length),
-    [query]
+    [query, translate]
   )
   const rejected = typed.trim() !== "" && !singleEmoji(typed)
   return (
@@ -208,9 +209,9 @@ export function EmojiGrid({ value, onPick }: { value: string | null; onPick: (em
                 <button
                   key={choice.emoji}
                   type="button"
-                  aria-label={choice.words}
+                  aria-label={translate(choice.words)}
                   aria-pressed={value === choice.emoji}
-                  title={choice.words}
+                  title={translate(choice.words)}
                   onClick={() => onPick(choice.emoji)}
                   className={cn(CELL, "text-base leading-none")}
                 >
@@ -249,10 +250,12 @@ export function EmojiGrid({ value, onPick }: { value: string | null; onPick: (em
 }
 
 // The word an emoji from the list goes by, or a plain one for any other.
-export function emojiWord(emoji: string | null) {
+export function emojiWord(emoji: string | null, translate: Translator) {
   if (!emoji) return null
   const known = EMOJI_CATEGORIES.flatMap((category) => category.emoji).find((choice) => choice.emoji === emoji)
-  return known ? known.words.split(" ")[0] : "Your own emoji"
+  if (!known) return translate("Your own emoji")
+  const label = translate(known.words)
+  return label === known.words ? label.split(" ")[0] : label
 }
 
 export function IconField({ value, onChange }: { value: string | null; onChange: (icon: string | null) => void }) {
@@ -262,7 +265,8 @@ export function IconField({ value, onChange }: { value: string | null; onChange:
   const panelId = useId()
   // A name this version cannot draw shows as nothing on the canvas, so it
   // reads as nothing here too.
-  const chosen = iconNode(value) ? iconLabel(value) : null
+  const name = iconLabel(value)
+  const chosen = name && iconNode(value) ? translate(name) : null
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -296,7 +300,7 @@ export function EmojiField({ value, onChange }: { value: string | null; onChange
       <Label className="text-xs text-graphite">{translate("Emoji")}</Label>
       <PickerRow
         label={translate("Emoji")}
-        chosen={emojiWord(value)}
+        chosen={emojiWord(value, translate)}
         preview={value}
         open={open}
         panelId={panelId}

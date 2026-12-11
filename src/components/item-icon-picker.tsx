@@ -67,8 +67,8 @@ function ItemIconChooser({
                 type="button"
                 role="radio"
                 aria-checked={color === key}
-                aria-label={COLORS[key].label}
-                title={COLORS[key].label}
+                aria-label={translate(COLORS[key].label)}
+                title={translate(COLORS[key].label)}
                 onClick={() => {
                   setColor(key)
                   // The icon there is takes the color at once.

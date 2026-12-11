@@ -10,7 +10,8 @@ const urls = new Map<string, string>()
 
 export async function uploadMedia(file: File, path: string, { onProgress, signal }: { onProgress: (fraction: number) => void; signal: AbortSignal }) {
   signal.throwIfAborted()
-  await saveFile(path, file)
+  try { await saveFile(path, file) }
+  catch (error) { throw new Error("This browser could not save your file.", { cause: error }) }
   onProgress(1)
   signal.throwIfAborted()
 }

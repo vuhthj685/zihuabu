@@ -425,7 +425,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       return
     }
     if (!canEdit) {
-      if (editable) toast.message(LOCKED_MESSAGE)
+      if (editable) toast.message(translate(LOCKED_MESSAGE))
       return
     }
     void uploadFiles(files, at ? flow.screenToFlowPosition(at) : nextSpot())
@@ -604,7 +604,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     // Once the new nodes have been measured.
     setTimeout(() => void flow.fitView({ ...FIT_VIEW, nodes: ids.map((id) => ({ id })), duration: 300 }), 50)
     const boxes = drawn.nodes.filter((node) => node.kind !== "group").length
-    toast.success(translate("Added {0} {1} and {2} {3}.", boxes, boxes === 1 ? "box" : "boxes", drawn.edges.length, drawn.edges.length === 1 ? "arrow" : "arrows"), {
+    toast.success(translate("Added {0} {1} and {2} {3}.", boxes, translate(boxes === 1 ? "box" : "boxes"), drawn.edges.length, translate(drawn.edges.length === 1 ? "arrow" : "arrows")), {
       description:
         drawn.pages.length && !documents.can.mermaidDocuments ? translate("The pages inside the boxes need an account, so they were left out.") : undefined,
     })
@@ -902,10 +902,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     if (files.length) addFiles(files, pointer.current)
     else if (link) {
       if (canEdit) void addLink(link, pointer.current)
-      else if (editable) toast.message(LOCKED_MESSAGE)
+      else if (editable) toast.message(translate(LOCKED_MESSAGE))
     } else if (looksLikeMermaid(text)) {
       if (canEdit) setPastedMermaid(text)
-      else if (editable) toast.message(LOCKED_MESSAGE)
+      else if (editable) toast.message(translate(LOCKED_MESSAGE))
     } else void paste()
   })
   useEffect(() => {
@@ -1096,19 +1096,19 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                   aria-label={translate("Selected nodes")}
                   className="flex items-center gap-0.5 rounded-xl border border-rule bg-sheet p-1 shadow-sm"
                 >
-                  <span className="px-2 text-xs text-graphite tabular-nums">{selectedNodes.length}{translate("selected")}</span>
+                  <span className="px-2 text-xs text-graphite tabular-nums">{translate("{0} selected", selectedNodes.length)}</span>
                   <Separator orientation="vertical" className="mx-1 h-5" />
                   <Tool
                     label={translate("Arrange")}
-                    hint={`Lay them out so nothing overlaps and every label shows ${KEYS.shift}A`}
+                    hint={translate("Lay them out so nothing overlaps and every label shows {0}", `${KEYS.shift}A`)}
                     onClick={arrangeSelection}
                   >
                     <LayoutGrid />
                   </Tool>
-                  <Tool label={translate("Duplicate")} hint={`Duplicate ${KEYS.mod}D`} iconOnly onClick={duplicate}>
+                  <Tool label={translate("Duplicate")} hint={`${translate("Duplicate")} ${KEYS.mod}D`} iconOnly onClick={duplicate}>
                     <Copy />
                   </Tool>
-                  <Tool label={translate("Delete")} hint={`Delete ${KEYS.remove}`} iconOnly destructive onClick={removeSelection}>
+                  <Tool label={translate("Delete")} hint={`${translate("Delete")} ${translate(KEYS.remove)}`} iconOnly destructive onClick={removeSelection}>
                     <Trash2 />
                   </Tool>
                 </div>

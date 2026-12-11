@@ -75,7 +75,7 @@ export function HintBar({ state }: { state: HintState }) {
               key={key}
               className="mr-1 rounded-[4px] border border-rule bg-paper px-1 font-sans text-[11px] leading-4 text-ink"
             >
-              {key}
+              {translate(key)}
             </kbd>
           ))}
           {translate(hint.text)}

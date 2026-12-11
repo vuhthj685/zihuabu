@@ -21,9 +21,9 @@ function CalloutIcon({ icon, editable, onChange }: { icon: string; editable: boo
   const choices = useMemo(() => {
     const words = query.trim().toLowerCase()
     return EMOJI_CATEGORIES.flatMap((category) => category.emoji).filter(
-      (choice) => !words || choice.words.includes(words)
+      (choice) => !words || choice.words.includes(words) || translate(choice.words).includes(words)
     )
-  }, [query])
+  }, [query, translate])
 
   // A callout imported without an emoji (Notion allows that) has none.
   const face = icon ? (
@@ -72,8 +72,8 @@ function CalloutIcon({ icon, editable, onChange }: { icon: string; editable: boo
             <button
               key={choice.emoji}
               type="button"
-              title={choice.words}
-              aria-label={choice.words}
+              title={translate(choice.words)}
+              aria-label={translate(choice.words)}
               aria-pressed={choice.emoji === icon}
               onClick={() => choose(choice.emoji)}
               className="flex size-8 items-center justify-center rounded-md text-base leading-none outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-accent"

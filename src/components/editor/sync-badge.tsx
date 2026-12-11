@@ -1,6 +1,7 @@
 "use client"
 
 import { useTranslations } from "@/lib/i18n/client"
+import { browserEdition } from "@/lib/edition"
 import type { DocProvider } from "@/lib/sync/doc-provider"
 import { useSyncStatus } from "@/lib/sync/use-document-sync"
 import { cn } from "@/lib/utils"
@@ -23,7 +24,7 @@ export function SyncBadge({
     : status === "disconnected"
       ? { tone: "problem", label: translate("Offline. Your changes are kept and will sync.") }
       : saveStatus === "error"
-        ? { tone: "problem", label: translate("Could not save. Trying again…") }
+        ? { tone: "problem", label: translate(browserEdition ? "Could not save in this browser." : "Could not save. Trying again…") }
         : saveStatus === "saving"
           ? { tone: "busy", label: translate("Saving…") }
           : { tone: "ok", label: translate("Saved") }

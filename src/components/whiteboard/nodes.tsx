@@ -148,7 +148,7 @@ export function Badges({ object }: { object: { icon: string | null; emoji: strin
       {iconNode(object.icon) && (
         <span
           role="img"
-          aria-label={translate("Icon: {0}", iconLabel(object.icon))}
+          aria-label={translate("Icon: {0}", translate(iconLabel(object.icon) ?? "Icon"))}
           className={CHIP}
           style={{ color: object.color === "default" ? "var(--ink)" : COLORS[object.color].text }}
         >

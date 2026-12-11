@@ -5,10 +5,14 @@ const catalog: Readonly<Record<string, string>> = chinese
 type MessageValue = string | number | bigint | boolean | null | undefined
 export type Translator = (message: string, ...values: MessageValue[]) => string
 
+export function hasTranslation(message: string) {
+  return Object.hasOwn(catalog, message)
+}
+
 // Source text is the English fallback. Interpolation happens after lookup so
 // translated sentences can reorder values without modifying the values themselves.
 export function translate(locale: Locale, message: string, ...values: MessageValue[]): string {
-  const text = locale === "zh-CN" && Object.hasOwn(catalog, message) ? catalog[message] : message
+  const text = locale === "zh-CN" && hasTranslation(message) ? catalog[message] : message
   return values.length ? text.replace(/\{(\d+)\}/g, (token, index: string) =>
     Number(index) < values.length ? String(values[Number(index)]) : token
   ) : text

@@ -1,6 +1,7 @@
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate"
 import { fromBase64 } from "@/lib/sync/encoding"
 import { MAX_ZIP_ENTRIES } from "@/lib/import/limits"
+import type { Locale } from "@/lib/i18n/locale"
 
 import { attachmentFormat, mediaTypeOf } from "@/lib/whiteboard/media"
 import { MAX_PORTABLE_MANIFEST, MAX_PORTABLE_STATE, PORTABLE_MANIFEST, portableManifest, portableState, type PortableManifest } from "./portable"
@@ -172,6 +173,7 @@ export async function buildProjectZip({
   exportedAt = new Date(),
   signal,
   onProgress,
+  browser,
 }: {
   source: ExportSource
   // This app's address, which the README names.
@@ -179,6 +181,7 @@ export async function buildProjectZip({
   exportedAt?: Date
   signal?: AbortSignal
   onProgress?: (progress: ExportProgress) => void
+  browser?: { locale: Locale; url: string }
 }): Promise<ExportedZip> {
   const stopped = () => {
     if (signal?.aborted) throw new DOMException("The export was stopped.", "AbortError")
@@ -350,7 +353,7 @@ export async function buildProjectZip({
   if (portable && !restorable) leftOut.push({ path: PORTABLE_MANIFEST, reason: "Full editable restore is unavailable for this ZIP." })
   const about = { project, layout, origin, exportedAt, leftOut }
   writer.text(MANIFEST_FILE, manifestJson(about))
-  writer.text(README_FILE, readmeText(about))
+  writer.text(README_FILE, readmeText(about, browser && { ...browser, restorable }))
   return {
     blob: writer.finish(),
     fileName: `${safeName(project.name, "Project")}.zip`,
