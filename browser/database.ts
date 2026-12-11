@@ -5,7 +5,7 @@ import type { PortableRows } from "@/lib/export/portable"
 
 export type BrowserDocument = Omit<PortableRows["documents"][number], "icon"> & { icon: ItemIcon | null; deleted: boolean }
 export type BrowserFolder = PortableRows["folders"][number] & { deleted: boolean }
-export type BrowserProject = { id: string; name: string; icon: ItemIcon | null; folders: BrowserFolder[]; documents: BrowserDocument[] }
+export type BrowserProject = { id: string; name: string; icon: ItemIcon | null; created?: number; modified?: number; template?: boolean; folders: BrowserFolder[]; documents: BrowserDocument[] }
 
 let opening: Promise<IDBDatabase> | undefined
 const stores = ["projects", "states", "files"] as const
@@ -83,18 +83,61 @@ async function update<T>(name: Store, key: string, change: (previous: T | undefi
 export const updateProject = (id: string, change: (project: BrowserProject) => BrowserProject) =>
   update<BrowserProject>("projects", id, (project) => {
     if (!project) throw new Error("This project is no longer available.")
-    return change(project)
+    return { ...change(project), modified: Date.now() }
   })
 
-export const saveState = (id: string, value: Uint8Array) =>
-  update<Uint8Array>("states", id, (previous) => previous ? mergeUpdates([previous, value]) : value)
+export async function saveState(id: string, value: Uint8Array, projectId?: string) {
+  if (!projectId) return update<Uint8Array>("states", id, (previous) => previous ? mergeUpdates([previous, value]) : value)
+  const transaction = (await open()).transaction(["states", "projects"], "readwrite")
+  const projects = transaction.objectStore("projects")
+  const states = transaction.objectStore("states")
+  const current = projects.get(projectId)
+  current.onsuccess = () => {
+    const project = current.result as BrowserProject | undefined
+    if (!project?.documents.some((document) => document.id === id)) { transaction.abort(); return }
+    const previous = states.get(id)
+    previous.onsuccess = () => states.put(previous.result ? mergeUpdates([previous.result, value]) : value, id)
+    projects.put({ ...project, modified: Date.now() }, projectId)
+  }
+  await committed(transaction)
+}
 
 export async function addProject(project: BrowserProject, states: Map<string, Uint8Array>, files: Map<string, StoredFile>) {
   const transaction = (await open()).transaction([...stores], "readwrite")
+  project.created ??= Date.now()
+  project.modified ??= project.created
   transaction.objectStore("projects").add(project, project.id)
   for (const [key, value] of states) transaction.objectStore("states").add(value, key)
   for (const [key, value] of files) transaction.objectStore("files").add(value, key)
   await committed(transaction)
+}
+
+export async function filesUnder(prefix: string) {
+  const transaction = (await open()).transaction("files")
+  const store = transaction.objectStore("files")
+  const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`)
+  const keys = await result(store.getAllKeys(range))
+  return keys.map(String)
+}
+
+export async function addBranch(projectId: string, parentId: string, rows: BrowserDocument[], states: Map<string, Uint8Array>, assets: Map<string, StoredFile>) {
+  const transaction = (await open()).transaction([...stores], "readwrite")
+  const projects = transaction.objectStore("projects")
+  const reading = projects.get(projectId)
+  let updated: BrowserProject | undefined
+  reading.onsuccess = () => {
+    const project = reading.result as BrowserProject | undefined
+    if (!project || !project.documents.some((row) => row.id === parentId && !row.deleted)) {
+      transaction.abort()
+      return
+    }
+    updated = { ...project, modified: Date.now(), documents: [...project.documents, ...rows] }
+    projects.put(updated, projectId)
+    for (const [key, value] of states) transaction.objectStore("states").add(value, key)
+    for (const [key, value] of assets) transaction.objectStore("files").add(value, key)
+  }
+  await committed(transaction)
+  return updated!
 }
 
 export async function deleteProject(project: BrowserProject) {

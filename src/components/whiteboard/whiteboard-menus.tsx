@@ -1,5 +1,6 @@
 "use client"
 
+import { browserEdition } from "@/lib/edition"
 import { useTranslations } from "@/lib/i18n/client"
 import { ContextMenu } from "@base-ui/react/context-menu"
 import { Group, ImagePlus, Keyboard, Lock, LockOpen, MoreHorizontal, Plus, Redo2, Square, Type, Undo2 } from "lucide-react"
@@ -41,7 +42,7 @@ function AdditionItems({ media, onAdd }: { media: boolean; onAdd: (addition: Add
   return ADDITIONS.filter((addition) => media || addition.value !== "media").map(({ value, label, keys, Icon }) => (
     <DropdownMenuItem key={value} aria-keyshortcuts={keys?.aria} onClick={() => onAdd(value)}>
       <Icon />
-      {translate(label)}
+      {translate(browserEdition && value === "media" ? "Picture, video or attachment" : label)}
       {keys && <DropdownMenuShortcut aria-hidden>{keys.shown}</DropdownMenuShortcut>}
     </DropdownMenuItem>
   ))

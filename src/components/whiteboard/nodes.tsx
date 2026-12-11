@@ -1,5 +1,6 @@
 "use client"
 
+import { ChevronDown } from "lucide-react"
 import { useTranslations } from "@/lib/i18n/client"
 import { Handle, NodeResizer, Position, useStore, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
 import { Code, ExternalLink, FileText, Globe, ImageIcon, ImageOff, Play, Video, Workflow } from "lucide-react"
@@ -9,6 +10,7 @@ import { youtubeId } from "@/lib/links/page"
 import { codeLinkOf, codeLinkText } from "@/lib/whiteboard/code-link"
 import { iconLabel, iconNode } from "@/lib/whiteboard/icons"
 import { MAX_NODE_SIDE, MIN_NODE_SIZE } from "@/lib/whiteboard/limits"
+import { attachmentFormat } from "@/lib/whiteboard/media"
 import { useMediaUrl } from "@/lib/whiteboard/media-urls"
 import { COLORS, DEFAULT_SIZE, linkPictureHeight, type DocType, type WbNode } from "@/lib/whiteboard/schema"
 import { linesThatFit, shapeGeometry, type Point, type Side } from "@/lib/whiteboard/shapes"
@@ -88,11 +90,11 @@ export function DocumentMark({
   docType: DocType | null
   className?: string
 }) {
-  const { openObject } = useWhiteboardActions()
+  const { openObject, toggleExpansion } = useWhiteboardActions()
   const translate = useTranslations()
   const Icon = docType === "whiteboard" ? Workflow : FileText
   const label = translate(docType === "whiteboard" ? "Open the whiteboard inside" : "Open the document inside")
-  return (
+  const open = (
     <button
       type="button"
       aria-label={label}
@@ -105,10 +107,27 @@ export function DocumentMark({
         openObject(objectId)
       }}
       onDoubleClick={(event) => event.stopPropagation()}
-      className={cn(MARK, className)}
+      className={MARK}
     >
       <Icon className="size-3" />
     </button>
+  )
+  return (
+    <span className={cn("inline-flex items-center gap-0.5", className)}>
+      {open}
+      {docType === "whiteboard" && toggleExpansion && (
+        <button
+          type="button"
+          className={MARK}
+          aria-label={translate("Expand child canvas")}
+          title={translate("Expand child canvas")}
+          onClick={(event) => { event.stopPropagation(); toggleExpansion(objectId) }}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <ChevronDown className="size-3" />
+        </button>
+      )}
+    </span>
   )
 }
 
@@ -271,7 +290,8 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
 
   // The name gives way before the folder path does: two lines with a path,
   // three without, and never more than the shape has room for.
-  const lines = linesThatFit(geometry.text.height - (wb.path ? PATH_ROOM : 0), LINE_HEIGHT, wb.path ? 2 : 3)
+  const isPin = wb.id.startsWith("pin:")
+  const lines = linesThatFit(geometry.text.height - (wb.path ? PATH_ROOM : 0), wb.fontSize ? wb.fontSize * 1.375 : LINE_HEIGHT, wb.path ? 2 : 3)
 
   return (
     <div className="group/node relative size-full text-center text-[13px] leading-snug font-medium">
@@ -311,7 +331,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
           />
         )}
       </svg>
-      <Resizer selected={selected} kind="plain" />
+      {!isPin && <Resizer selected={selected} kind="plain" />}
       <div
         className="pointer-events-none absolute flex flex-col items-center justify-center gap-0.5"
         style={{
@@ -321,13 +341,14 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
           height: geometry.text.height,
         }}
       >
-        {naming === id ? (
+        {!isPin && (naming === id ? (
           <NameField id={id} title={wb.title} />
         ) : (
-          <span className="line-clamp-3 max-w-full break-words" style={{ WebkitLineClamp: lines }}>
+          <span className="line-clamp-3 w-full break-words" style={{ WebkitLineClamp: lines, fontSize: wb.fontSize, textAlign: wb.textAlign,
+            fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}>
             {wb.title || translate("Untitled")}
           </span>
-        )}
+        ))}
         {wb.path && (
           // A node that stands for a repository folder says which one, under
           // its name.
@@ -369,7 +390,8 @@ export function TextNode({ id, data, selected, width }: NodeProps<FlowNode>) {
       />
       <h3
         className="font-heading text-lg leading-tight font-semibold break-words"
-        style={{ color: wb.color === "default" ? undefined : color.text }}
+        style={{ color: wb.color === "default" ? undefined : color.text, fontSize: wb.fontSize, textAlign: wb.textAlign,
+          fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}
       >
         {naming === id ? <NameField id={id} title={wb.title} className="text-left" /> : wb.title || translate("Untitled")}
       </h3>
@@ -444,20 +466,21 @@ export function GroupNode({ data, selected, width }: NodeProps<FlowNode>) {
 // underneath, outside the box.
 export function MediaNode({ data, selected, width }: NodeProps<FlowNode>) {
   const { wb, upload } = data
+  const attachment = wb.mediaPath && attachmentFormat(wb.mediaPath)
   return (
     <div className="group/node relative size-full">
-      <Resizer selected={selected} kind="media" keepAspectRatio />
+      <Resizer selected={selected} kind="media" keepAspectRatio={!attachment && !wb.freeResize} />
       <div
         className={cn(
           "size-full overflow-hidden rounded-md border border-rule bg-sheet",
           wb.docType === "whiteboard" && "sheet-stack",
           selected && "outline-2 outline-offset-2 outline-cobalt"
         )}
-        style={{ ["--stack-edge" as string]: "var(--blueline)" }}
+        style={{ ["--stack-edge" as string]: "var(--blueline)", transform: wb.rotation ? `rotate(${wb.rotation}deg)` : undefined }}
       >
         {upload ? <Uploading wb={wb} upload={upload} /> : <Media wb={wb} />}
       </div>
-      {wb.title && (
+      {wb.title && !attachment && (
         <p className="pointer-events-none absolute inset-x-0 top-full mt-1.5 line-clamp-2 text-center text-xs leading-snug break-words text-graphite">
           {wb.title}
         </p>
@@ -506,6 +529,31 @@ function Media({ wb }: { wb: WbNode }) {
   const { url, failed, retry } = useMediaUrl(wb.mediaPath)
   // A press on a node moves it, unless nothing here can change.
   const movable = useStore((state) => state.nodesDraggable)
+  const [preview, setPreview] = useState<{ source: string; url: string } | null>(null)
+  const attachment = wb.mediaPath && attachmentFormat(wb.mediaPath)
+  const canCompress = wb.mediaType === "image" && !attachment && wb.compactPreview
+  useEffect(() => {
+    if (!canCompress || !url) return
+    let gone = false
+    let previewUrl: string | undefined
+    const image = new Image()
+    image.src = url
+    void image.decode().then(() => {
+      if (gone) return
+      const canvas = document.createElement("canvas")
+      const scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight))
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+      canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height)
+      canvas.toBlob((blob) => {
+        if (!gone && blob) {
+          previewUrl = URL.createObjectURL(blob)
+          setPreview({ source: url, url: previewUrl })
+        }
+      }, "image/webp", 0.78)
+    }).catch(() => {})
+    return () => { gone = true; if (previewUrl) URL.revokeObjectURL(previewUrl) }
+  }, [canCompress, url])
   const video = useRef<HTMLVideoElement>(null)
   // Where a video had got to when its address ran out, to carry on from
   // there with the new one.
@@ -531,6 +579,15 @@ function Media({ wb }: { wb: WbNode }) {
       </div>
     )
   if (!url) return <div aria-busy className="size-full animate-pulse bg-paper" />
+  if (attachment) {
+    const name = wb.title || `${translate("File")}.${attachment.extension}`
+    return <div className="flex size-full items-center gap-2 p-2">
+      <FileText aria-hidden className="size-6 shrink-0 text-cobalt" />
+      <span className="min-w-0 flex-1 truncate text-xs" title={name}>{name}</span>
+      <a href={url} download={name} className="nodrag rounded p-1 hover:bg-accent" aria-label={translate("Download {0}", name)}
+        onClick={(event) => event.stopPropagation()}><ExternalLink aria-hidden className="size-4" /></a>
+    </div>
+  }
 
   if (wb.mediaType === "video") {
     const overControls = (event: React.MouseEvent<HTMLVideoElement>) =>
@@ -569,7 +626,7 @@ function Media({ wb }: { wb: WbNode }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a signed address that changes every hour, which next/image would fetch and cache again each time
     <img
-      src={url}
+      src={canCompress && preview?.source === url ? preview.url : url}
       alt={wb.alt || wb.title}
       draggable={false}
       className="size-full select-none"

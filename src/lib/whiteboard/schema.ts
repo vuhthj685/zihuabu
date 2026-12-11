@@ -1,4 +1,5 @@
 import * as Y from "yjs"
+import { browserEdition } from "@/lib/edition"
 
 import { parseCodeUrl } from "./code-link"
 import { COLOR_KEYS, iconName, singleEmoji, type ColorKey } from "./marks"
@@ -10,8 +11,8 @@ import { NODE_SHAPES, type NodeShape } from "./shapes"
 // changing different properties of the same object merge cleanly.
 
 export type NodeKind = "plain" | "text" | "group" | "media" | "link"
-export type EdgeShape = "spline" | "step"
-export type EdgeStroke = "solid" | "dotted"
+export type EdgeShape = "spline" | "step" | "straight"
+export type EdgeStroke = "solid" | "dotted" | "dashed"
 export type EdgeDirection = "none" | "forward" | "reverse" | "both"
 // How a page an object holds opens (R4.8): beside the whiteboard in the side
 // panel, in a pop-up over it, or as a page of its own.
@@ -27,6 +28,17 @@ export type WbNode = {
   width: number | null
   height: number | null
   parentId: string | null
+  expanded?: boolean
+  layer?: string
+  rotation?: number
+  freeResize?: boolean
+  compactPreview?: boolean
+  ink?: number[]
+  penWidth?: number
+  fontSize?: number
+  textAlign?: "left" | "center" | "right"
+  textStyle?: "normal" | "bold" | "italic"
+  skipInPresentation?: boolean
   title: string
   description: string
   color: ColorKey
@@ -79,6 +91,9 @@ export type WbEdge = {
   // around something (a Mermaid diagram's back edges) keeps the handles
   // above; for the rest they are only where it was first drawn.
   fixedSides: boolean
+  layer?: string
+  points?: { x: number; y: number }[]
+  arrowSize?: number
   shape: EdgeShape
   stroke: EdgeStroke
   direction: EdgeDirection
@@ -140,6 +155,10 @@ export function nodesMap(doc: Y.Doc) {
   return doc.getMap<Y.Map<unknown>>("nodes")
 }
 
+export function canvasOptions(doc: Y.Doc) {
+  return doc.getMap<unknown>("canvas-options")
+}
+
 export function edgesMap(doc: Y.Doc) {
   return doc.getMap<Y.Map<unknown>>("edges")
 }
@@ -170,8 +189,9 @@ const numberOrNull = (map: Y.Map<unknown>, key: string) => {
 // Reads are defensive: the document is shared, so another client (or a
 // future version) may have written something unexpected.
 export function readNode(id: string, map: Y.Map<unknown>): WbNode {
+  const ink: unknown = map.get("ink")
   const storedPath = parseMediaPath(map.get("mediaPath"))
-  const mediaPath = storedPath && !attachmentFormat(storedPath) ? storedPath : null
+  const mediaPath = storedPath && (browserEdition || !attachmentFormat(storedPath)) ? storedPath : null
   return {
     id,
     kind: pick(map, "kind", ["plain", "text", "group", "media", "link"] as const, "plain"),
@@ -180,6 +200,17 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     width: numberOrNull(map, "width"),
     height: numberOrNull(map, "height"),
     parentId: textOrNull(map, "parentId"),
+    ...(map.get("expanded") === true ? { expanded: true } : {}),
+    ...(typeof map.get("layer") === "string" ? { layer: text(map, "layer") } : {}),
+    ...(map.get("freeResize") === true ? { freeResize: true } : {}),
+    ...(map.get("compactPreview") === true ? { compactPreview: true } : {}),
+    ...(numberOrNull(map, "rotation") !== null ? { rotation: number(map, "rotation", 0) % 360 } : {}),
+    ...(Array.isArray(ink) && ink.length >= 4 && ink.length <= 12000 && ink.length % 2 === 0 && ink.every(Number.isFinite)
+      ? { ink, penWidth: Math.max(1, Math.min(24, number(map, "penWidth", 3))) } : {}),
+    ...(numberOrNull(map, "fontSize") !== null ? { fontSize: Math.max(8, Math.min(64, number(map, "fontSize", 14))) } : {}),
+    ...(textOrNull(map, "textAlign") ? { textAlign: pick(map, "textAlign", ["left", "center", "right"] as const, "left") } : {}),
+    ...(textOrNull(map, "textStyle") ? { textStyle: pick(map, "textStyle", ["normal", "bold", "italic"] as const, "normal") } : {}),
+    ...(map.get("skipInPresentation") === true ? { skipInPresentation: true } : {}),
     title: text(map, "title"),
     description: text(map, "description"),
     color: pick(map, "color", COLOR_KEYS, "default"),
@@ -231,6 +262,7 @@ export function newMediaNode(
 }
 
 export function readEdge(id: string, map: Y.Map<unknown>): WbEdge {
+  const points = map.get("points")
   return {
     id,
     source: text(map, "source"),
@@ -238,8 +270,11 @@ export function readEdge(id: string, map: Y.Map<unknown>): WbEdge {
     sourceHandle: textOrNull(map, "sourceHandle"),
     targetHandle: textOrNull(map, "targetHandle"),
     fixedSides: map.get("fixedSides") === true,
-    shape: pick(map, "shape", ["spline", "step"] as const, "spline"),
-    stroke: pick(map, "stroke", ["solid", "dotted"] as const, "solid"),
+    ...(typeof map.get("layer") === "string" ? { layer: text(map, "layer") } : {}),
+    ...(Array.isArray(points) && points.length <= 64 && points.every((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y)) ? { points } : {}),
+    ...(numberOrNull(map, "arrowSize") !== null ? { arrowSize: Math.max(8, Math.min(28, number(map, "arrowSize", 14))) } : {}),
+    shape: pick(map, "shape", ["spline", "step", "straight"] as const, "spline"),
+    stroke: pick(map, "stroke", ["solid", "dotted", "dashed"] as const, "solid"),
     direction: pick(map, "direction", ["none", "forward", "reverse", "both"] as const, "forward"),
     color: pick(map, "color", COLOR_KEYS, "default"),
     label: text(map, "label"),

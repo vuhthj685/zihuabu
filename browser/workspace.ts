@@ -1,9 +1,14 @@
 import { Awareness } from "y-protocols/awareness"
 import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs"
 
+import { readWhiteboard } from "@/lib/export/whiteboard"
+import { nodesMap, patchYMap } from "@/lib/whiteboard/schema"
 import type { DocumentStore } from "@/lib/documents/store"
 import type { DocProvider } from "@/lib/sync/doc-provider"
 import type { SaveStatus } from "@/lib/sync/supabase-provider"
+import { toast } from "sonner"
+import { translateBrowser } from "./browser-language"
+import { imageDataForCanvas } from "./image-data"
 import { uuidV5 } from "@/lib/whiteboard/description-document"
 
 import { get, saveState, updateProject, type BrowserDocument, type BrowserProject } from "./database"
@@ -23,18 +28,38 @@ class BrowserDocumentProvider implements DocProvider {
   private pending = 0
   private closed = false
 
-  constructor(id: string) {
+  constructor(id: string, projectId: string) {
+    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(`zihuabu-document:${id}`)
+    const refresh = () => void get<Uint8Array>("states", id).then((state) => {
+      if (state && !this.closed) applyUpdate(this.doc, state, "browser-refresh")
+    }).catch(() => { toast.error(translateBrowser(nothingSaved)) })
+    if (channel) channel.onmessage = () => toast.info(translateBrowser("Another tab changed this document."), {
+      id: `different-tab:${id}`,
+      action: { label: translateBrowser("Load changes"), onClick: refresh },
+    })
+    const onRefresh = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === id) refresh()
+    }
+    window.addEventListener("zihuabu-document-edit", onRefresh)
+    this.doc.on("destroy", () => {
+      window.removeEventListener("zihuabu-document-edit", onRefresh)
+      channel?.close()
+      toast.dismiss(`different-tab:${id}`)
+    })
     void get<Uint8Array>("states", id).then((state) => {
       if (this.closed) return
       if (state) applyUpdate(this.doc, state)
-      this.doc.on("update", async () => {
+      this.doc.on("update", async (_update, origin) => {
+        if (origin === "browser-refresh") return
         this.pending++
         this.saveStatus = "saving"
         this.notify()
         // A successful retry encodes previous edits too, including one that
         // could not be committed because the browser was low on space.
         try {
-          await saveState(id, encodeStateAsUpdate(this.doc))
+          await saveState(id, encodeStateAsUpdate(this.doc), projectId)
+          if (!this.closed) channel?.postMessage("saved")
+          window.dispatchEvent(new Event("zihuabu-stored"))
           if (--this.pending === 0) this.saveStatus = "saved"
         } catch {
           this.pending--
@@ -107,13 +132,44 @@ export function workspace(initial: BrowserProject, untitled: string) {
   }
 
   const store: DocumentStore = {
-    openDocument: (id) => new BrowserDocumentProvider(id),
+    openDocument: (id) => new BrowserDocumentProvider(id, project.id),
     async readMeta(id) {
       const item = find(id)
       return item ? { ...item, source: null, trashed: !visibleDocuments(project).some((doc) => doc.id === id) } : null
     },
     subscribe,
     listDocuments: () => visibleDocuments(project).filter((doc) => doc.kind === "standard"),
+    async readWhiteboard(id, withImages) {
+      if (!visibleDocuments(project).some((row) => row.id === id && row.type === "whiteboard")) return null
+      const doc = new Doc()
+      try {
+        const state = await get<Uint8Array>("states", id)
+        if (state) applyUpdate(doc, state)
+        const contents = readWhiteboard(doc)
+        return withImages ? { ...contents, mediaUrls: await imageDataForCanvas(contents.nodes) } : contents
+      } finally { doc.destroy() }
+    },
+    parentsOf(id) {
+      const item = find(id)
+      return item?.parent_document_id && item.parent_object_id
+        ? [{ boardId: item.parent_document_id, nodeId: item.parent_object_id }] : []
+    },
+    async copyBranches(boardId, ids) {
+      const copy = await (await import("./copy-branches")).copyBranches(project, boardId, ids)
+      project = copy.project
+      notify()
+      return copy.roots
+    },
+    async renameChild(parentId, nodeId, previous, title) {
+      const child = project.documents.find((row) => row.type === "whiteboard" && !row.deleted &&
+        row.parent_document_id === parentId && row.parent_object_id === nodeId)
+      if (!child) return
+      await change((value) => ({
+        ...value,
+        documents: value.documents.map((row) => row.id === child.id && row.title === previous
+          ? { ...row, title: title.trim().slice(0, 200) || blankTitle } : row),
+      }))
+    },
     async createDescription(context, objectId, title) {
       let id = await uuidV5(context.whiteboardId, objectId)
       const existing = find(id)
@@ -150,7 +206,24 @@ export function workspace(initial: BrowserProject, untitled: string) {
     },
     async reconcileLinks() {},
     async rename(_, id, title) {
-      try { await patch(id, { title: title.trim().slice(0, 200) || blankTitle }); return { ok: true } }
+      try {
+        const row = find(id)
+        const next = title.trim().slice(0, 200) || blankTitle
+        if (row?.type === "whiteboard" && row.parent_document_id && row.parent_object_id) {
+          const state = await get<Uint8Array>("states", row.parent_document_id)
+          const doc = new Doc()
+          try {
+            if (state) applyUpdate(doc, state)
+            const node = nodesMap(doc).get(row.parent_object_id)
+            if (node?.get("title") === row.title) {
+              patchYMap(node, { title: next })
+              await saveState(row.parent_document_id, encodeStateAsUpdate(doc))
+            }
+          } finally { doc.destroy() }
+        }
+        await patch(id, { title: next })
+        return { ok: true }
+      }
       catch { return { error: nothingSaved } }
     },
     async setIcon(_, id, icon) {
@@ -159,5 +232,9 @@ export function workspace(initial: BrowserProject, untitled: string) {
     },
     can: { media: true, linkCards: false, linkExisting: true, detach: true, mermaidDocuments: false },
   }
-  return { store, subscribe, get: () => project, create, patch, change, setBlankTitle: (title: string) => { blankTitle = title } }
+  const reload = async () => {
+    const saved = await get<BrowserProject>("projects", project.id)
+    if (saved) { project = saved; notify() }
+  }
+  return { store, subscribe, get: () => project, create, patch, change, reload, setBlankTitle: (title: string) => { blankTitle = title } }
 }

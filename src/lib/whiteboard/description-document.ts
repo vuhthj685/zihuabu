@@ -8,6 +8,7 @@ export type WhiteboardContext = {
   orgId: string
   projectId: string
   whiteboardId: string
+  focus?: string
   slug: string
   // The documents the reader passed through to get here, outermost first.
   via: string[]

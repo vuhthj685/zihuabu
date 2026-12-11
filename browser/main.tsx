@@ -1,6 +1,6 @@
-import { ArrowLeft, FileArchive, FileText, Folder, FolderPlus, Globe, Plus, Trash2, Workflow } from "lucide-react"
+import { ArrowLeft, FileArchive, FileText, Folder, LayoutGrid, List, MoreHorizontal, FolderPlus, Globe, Plus, Search, Menu, Presentation as PresentIcon, Trash2, Workflow } from "lucide-react"
 import { ThemeProvider } from "next-themes"
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
 
 import { DocumentBreadcrumb } from "@/components/document-breadcrumb"
@@ -9,12 +9,15 @@ import { TextDocument } from "@/components/editor/text-document"
 import { Wordmark } from "@/components/logo"
 import { ProjectAddresses, useProjectAddresses } from "@/components/project-addresses"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { WhiteboardDocument } from "@/components/whiteboard/whiteboard-document"
 import { DocumentStoreProvider } from "@/lib/documents/store"
 import { LanguageProvider, useLocale, useTranslations } from "@/lib/i18n/client"
+import { readPreferences } from "@/lib/whiteboard/preferences"
 import { hasTranslation } from "@/lib/i18n/messages"
 import { codeFromSegment, parseVia } from "@/lib/navigation"
 import { userColor } from "@/lib/user-color"
@@ -22,17 +25,20 @@ import "../src/app/globals.css"
 import "./page.css"
 
 import { addProject, deleteProject, listProjects, orgId, type BrowserDocument, type BrowserFolder, type BrowserProject } from "./database"
-import { newSample } from "./sample"
+import { toast } from "sonner"
+import { chosenLocale, localeKey } from "./browser-language"
+import { downloadProject, projectZip, restoreProject } from "./project-files"
+import { backupFile, saveProjectFile } from "./exports"
+import { ExportDialog } from "./export-dialog"
+import { CommandDialog, SettingsDialog, type Command } from "./controls-dialog"
+import { ImportDiagramDialog } from "./import-dialog"
+import { buildPresentation, Presentation } from "./presentation"
+import { SearchPanel } from "./search-panel"
+import { newSample, type SampleKind } from "./sample"
 import Link, { useRoute, useRouter } from "./routing"
 import { codeOf, visibleDocuments, workspace } from "./workspace"
 
 const user = { id: "visitor", name: "", color: userColor("visitor") }
-const localeKey = "zihuabu-browser-language"
-const chosenLocale = () => {
-  try { return localStorage.getItem(localeKey) === "en" ? "en" as const : "zh-CN" as const }
-  catch { return "zh-CN" as const }
-}
-
 function Application() {
   const [locale, setLocale] = useState(chosenLocale)
   useEffect(() => {
@@ -55,6 +61,12 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
   const [name, setName] = useState("")
+  const [search, setSearch] = useState(false)
+  const [diagramImport, setDiagramImport] = useState(false)
+  const [templates, setTemplates] = useState(false)
+  const [guide, setGuide] = useState(false)
+  const [sort, setSort] = useState("modified")
+  const [view, setView] = useState<"grid" | "list">(() => localStorage.getItem("zihuabu-project-layout") === "list" ? "list" : "grid")
   const chooser = useRef<HTMLInputElement>(null)
   useEffect(() => {
     let active = true
@@ -64,6 +76,8 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
   const [, section, projectId] = route.split("?")[0].split("/")
   const project = section === "workspace" ? projects?.find((item) => item.id === projectId) : undefined
   const missingProject = section === "workspace" && projects && !project
+  const ordered = useMemo(() => projects?.toSorted((a, b) => sort === "name" ? a.name.localeCompare(b.name, locale) :
+    sort === "created" ? (b.created ?? 0) - (a.created ?? 0) : (b.modified ?? 0) - (a.modified ?? 0)), [projects, sort, locale])
 
   async function start(task: () => Promise<BrowserProject>, fallback = "This browser could not save the changes.") {
     if (busy) return
@@ -97,6 +111,7 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
     <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-rule px-4 py-2">
       <Link href="/" aria-label={t("Projects")}><Wordmark /></Link>
       <div className="ml-auto flex items-center gap-1.5">
+        {!project && <Button variant="ghost" size="sm" onClick={() => setSearch(true)}><Search />{t("Search")}</Button>}
         <Button variant="ghost" size="sm" onClick={switchLanguage}><Globe />{locale === "zh-CN" ? "英文" : "简体中文"}</Button>
         <a className={buttonVariants({ variant: "ghost", size: "sm" })} href="./source/zihuabu.zip">{t("Source code")}</a>
       </div>
@@ -111,17 +126,30 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
           <Input className="min-w-0" value={name} maxLength={120} required onChange={(event) => setName(event.currentTarget.value)} aria-label={t("Project name")} placeholder={t("Project name")} />
           <Button type="submit" disabled={busy || !projects}><Plus />{t("New project")}</Button>
         </form>
-        <input ref={chooser} type="file" accept=".zip,application/zip" hidden onChange={(event) => {
+        <input ref={chooser} type="file" accept=".zip,.json,.png,.svg,application/zip" hidden onChange={(event) => {
           const input = event.currentTarget
           const file = input.files?.[0]
-          if (file) void start(async () => (await import("./project-files")).restoreProject(file), "The project could not be restored.").finally(() => { input.value = "" })
+          if (file) void start(async () => restoreProject(await backupFile(file)), "The project could not be restored.").finally(() => { input.value = "" })
         }} />
         <Button variant="outline" disabled={busy || !projects} onClick={() => chooser.current?.click()}><FileArchive />{t("Restore project ZIP")}</Button>
+        <Button variant="outline" onClick={() => setDiagramImport(true)}>{t("Import a diagram")}</Button>
+        <Button variant="outline" onClick={() => setTemplates(true)}>{t("Templates")}</Button>
+        <Button variant="ghost" onClick={() => setGuide(true)}>{t("Quick start")}</Button>
         <Button variant="outline" disabled={busy || !projects} onClick={() => void start(() => newSample(locale))}><Workflow />{t("Open an editable example")}</Button>
       </div>
       {busy && <p role="status" className="text-sm text-graphite">{t("Working…")}</p>}
-      {projects && <ul className="grid gap-3 sm:grid-cols-2">
-        {projects.map((item) => <li className="flex items-center gap-2 rounded-lg border border-rule px-3 py-2" key={item.id}>
+      {!!ordered?.length && <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+        <label className="text-sm">{t("Sort projects")} <select className="rounded border border-rule bg-sheet p-1" value={sort} onChange={(event) => setSort(event.target.value)}>
+          <option value="modified">{t("Recently edited")}</option><option value="created">{t("Recently created")}</option><option value="name">{t("By project name")}</option>
+        </select></label>
+        {(["grid", "list"] as const).map((mode) => {
+          const Icon = mode === "grid" ? LayoutGrid : List
+          return <Button key={mode} size="icon-sm" variant={mode === view ? "outline" : "ghost"} aria-label={t(mode === "grid" ? "Tile view" : "List view")}
+            aria-pressed={mode === view} onClick={() => { localStorage.setItem("zihuabu-project-layout", mode); setView(mode) }}><Icon /></Button>
+        })}
+      </div>}
+      {ordered && <ul className={`grid gap-3 ${view === "grid" ? "sm:grid-cols-2" : ""}`}>
+        {ordered.map((item) => <li className="flex items-center gap-2 rounded-lg border border-rule px-3 py-2" key={item.id}>
           <Link href={`/workspace/${item.id}`} className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2 hover:bg-paper"><Workflow className="size-4 shrink-0" /><span className="truncate font-medium">{item.name}</span></Link>
           <Button size="icon-sm" variant="ghost" aria-label={t("Delete project")} onClick={() => {
             if (!window.confirm(t("Delete “{0}” and its files from this browser?", item.name))) return
@@ -129,8 +157,40 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
           }}><Trash2 /></Button>
         </li>)}
       </ul>}
+      <QuickStart open={guide} onOpen={setGuide} />
+      <Dialog open={templates} onOpenChange={setTemplates}><DialogContent>
+        <DialogTitle>{t("Choose a template")}</DialogTitle>
+        {([["order", "Order workflow"], ["breakdown", "Project breakdown"], ["swot", "SWOT analysis"]] as const).map(([kind, label]) =>
+          <Button key={kind} variant="outline" onClick={() => { setTemplates(false); void start(() => newSample(locale, kind satisfies SampleKind)) }}>{t(label)}</Button>)}
+        {ordered?.filter((item) => item.template).map((item) => <Button key={item.id} variant="outline" onClick={() => {
+          setTemplates(false)
+          void start(async () => restoreProject((await projectZip(item, locale)).blob, t("Copy of {0}", item.name)))
+        }}>{item.name}</Button>)}
+      </DialogContent></Dialog>
+      <ImportDiagramDialog open={diagramImport} close={() => setDiagramImport(false)} created={(item, warnings) => {
+        setDiagramImport(false)
+        if (warnings) toast.info(t("Imported with {0} items that could not be fully converted.", warnings))
+        void start(async () => item)
+      }} />
+      <SearchPanel open={search} onOpen={setSearch} go={(hit) => {
+        const parameters = new URLSearchParams(hit.object ? { focus: hit.object } : {})
+        router.push(`/workspace/${hit.project}/d/${hit.document}${parameters.size ? `?${parameters}` : ""}`)
+      }} />
     </main>}
   </div>
+}
+
+function QuickStart({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
+  const t = useTranslations()
+  return <Dialog open={open} onOpenChange={onOpen}><DialogContent>
+    <DialogTitle>{t("Quick start")}</DialogTitle>
+    <ol className="list-decimal space-y-3 pl-6 text-sm">
+      <li>{t("Create a project, then use the plus button on its canvas to add a node.")}</li>
+      <li>{t("Select a node and drag from a connector to link it to the next node.")}</li>
+      <li>{t("Open the node menu to create a child canvas. Use the small arrow on the node to expand it in place.")}</li>
+      <li>{t("Drop images and files onto the canvas. Export a project ZIP to reopen your work on another device.")}</li>
+    </ol>
+  </DialogContent></Dialog>
 }
 
 function ProjectScreen({ initial, route }: { initial: BrowserProject; route: string }) {
@@ -153,9 +213,17 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   const router = useRouter()
   const [status, setStatus] = useState("")
   const [exporting, setExporting] = useState(false)
+  const [search, setSearch] = useState(false)
+  const [exportOptions, setExportOptions] = useState(false)
+  const [settings, setSettings] = useState(false)
+  const [commandsOpen, setCommandsOpen] = useState(false)
+  const [guide, setGuide] = useState(false)
+  const [presentation, setPresentation] = useState<Awaited<ReturnType<typeof buildPresentation>> | null>(null)
   const [nav, setNav] = useState(false)
   const [folder, setFolder] = useState<string | null>(null)
   const [trash, setTrash] = useState(false)
+  const [move, setMove] = useState<{ id: string; kind: "folder" | "document"; title: string; home: string | null } | null>(null)
+  const [moveTo, setMoveTo] = useState("")
   const [pathname, query] = route.split("?")
   const [, , , segment, permalink] = pathname.split("/")
   const id = segment === "d" ? permalink : segment && addresses.idForCode(codeFromSegment(segment) ?? "")
@@ -183,9 +251,32 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   async function newFolder() {
     const name = window.prompt(t("Folder name"))?.trim().slice(0, 120)
     if (!name) return
-    const entry: BrowserFolder = { id: crypto.randomUUID(), name, parent_folder_id: currentFolder ? currentFolder.id : null, position: Date.now(), deleted: false }
+    const entry: BrowserFolder = { id: crypto.randomUUID(), name, parent_folder_id: currentFolder ? currentFolder.id : null, position: Math.max(0, ...project.folders.map(({ position }) => position)) + 1, deleted: false }
     await session.change((value) => ({ ...value, folders: [...value.folders, entry] }))
     setFolder(entry.id)
+  }
+
+  const foldersById = new Map(project.folders.map((item) => [item.id, item]))
+  function folderPath(id: string, exclude: string | null = null) {
+    const chain: string[] = []
+    const seen = new Set<string>()
+    for (let current: string | null = id; current;) {
+      const entry = foldersById.get(current)
+      if (!entry || entry.deleted || current === exclude || seen.has(current)) return null
+      seen.add(current)
+      chain.unshift(entry.name)
+      current = entry.parent_folder_id
+    }
+    return chain.join(" / ")
+  }
+
+  function editFolder(id: string, patch: Partial<BrowserFolder>) {
+    return session.change((value) => ({ ...value, folders: value.folders.map((row) => row.id === id ? { ...row, ...patch } : row) }))
+  }
+
+  function moveDialog(item: NonNullable<typeof move>) {
+    setMoveTo(item.home ?? "")
+    setMove(item)
   }
 
   function perform(action: Promise<unknown>) {
@@ -195,10 +286,76 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   async function exportZip() {
     setExporting(true)
     setStatus("")
-    try { await (await import("./project-files")).downloadProject(project, locale); setStatus("Project ZIP saved.") }
+    try { await downloadProject(project, locale); setStatus("Project ZIP saved.") }
     catch (failure) { setStatus(failure instanceof Error && hasTranslation(failure.message) ? failure.message : "The project could not be exported.") }
     finally { setExporting(false) }
   }
+
+  function present() {
+    if (doc?.type !== "whiteboard") return
+    void document.documentElement.requestFullscreen?.().catch(() => {})
+    void buildPresentation(session.store, doc.id).then((steps) => {
+      if (steps.length) setPresentation(steps)
+      else { toast.info(t("No steps to present.")); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}) }
+    }, () => { toast.error(t("The presentation could not be opened.")); if (document.fullscreenElement) void document.exitFullscreen().catch(() => {}) })
+  }
+
+  function saveToDisk(asNew = false, choose = true) {
+    if (!doc) return
+    void saveProjectFile(project, doc.id, locale, asNew, choose).then((saved) => {
+      if (saved) setStatus("File saved.")
+    }).catch((error: unknown) => {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setStatus("The file could not be saved.")
+    })
+  }
+
+  const commands: Command[] = [
+    { key: "search", label: "Search", run: () => setSearch(true), shortcut: "Ctrl/⌘+F" },
+    { key: "new-canvas", label: "New whiteboard", run: () => void newDocument("whiteboard") },
+    { key: "new-note", label: "New page", run: () => void newDocument("text") },
+    { key: "folder", label: "New folder", run: () => perform(newFolder()) },
+    ...(doc && !doc.parent_document_id ? [{ key: "move-document", label: "Move document to a folder",
+      run: () => moveDialog({ kind: "document", id: doc.id, title: doc.title, home: doc.folder_id }) }] : []),
+    { key: "zip", label: "Export project", run: () => void exportZip() },
+    { key: "formats", label: "Export formats", run: () => setExportOptions(true) },
+    { key: "save", label: "Save project file", run: () => saveToDisk(), shortcut: "Ctrl/⌘+S" },
+    { key: "save-as", label: "Save project file as", run: () => saveToDisk(true), shortcut: "Ctrl/⌘+Shift+S" },
+    { key: "present", label: "Presentation", run: present },
+    { key: "settings", label: "Editor settings", run: () => setSettings(true) },
+    { key: "guide", label: "Quick start", run: () => setGuide(true) },
+    { key: "template", label: project.template ? "Remove template designation" : "Use project as a template",
+      run: () => perform(session.change((value) => ({ ...value, template: !value.template }))) },
+    { key: "parent", label: "Go to parent canvas", run: () => {
+      const parent = trail.at(-1)
+      if (parent) router.push(addresses.href(parent.id, trail.slice(0,-1).map(({ id }) => id)))
+    } },
+    { key: "projects", label: "Projects", run: () => router.push("/") },
+  ]
+
+  const onCommand = useEffectEvent((event: KeyboardEvent) => {
+    if (presentation || (!event.ctrlKey && !event.metaKey && !event.altKey)) return
+    const key = event.key.toLowerCase()
+    if ((event.ctrlKey || event.metaKey) && key === "k") { event.preventDefault(); setCommandsOpen((value) => !value); return }
+    if ((event.ctrlKey || event.metaKey) && key === "f") { event.preventDefault(); setSearch(true); return }
+    if ((event.ctrlKey || event.metaKey) && key === "s") { event.preventDefault(); saveToDisk(event.shiftKey); return }
+    const combo = [event.ctrlKey || event.metaKey ? "Mod" : "", event.altKey ? "Alt" : "", event.shiftKey ? "Shift" : "", event.key.toUpperCase()].filter(Boolean).join("+")
+    const keys = readPreferences().customKeys
+    const command = commands.find((item) => keys[item.key] === combo)
+    if (command) { event.preventDefault(); command.run() }
+  })
+  const onAutosave = useEffectEvent(() => saveToDisk(false, false))
+  useEffect(() => {
+    const listener = (event: KeyboardEvent) => onCommand(event)
+    window.addEventListener("keydown", listener)
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const schedule = () => {
+      const interval = readPreferences().autosave
+      if (interval === "manual" || timer) return
+      timer = setTimeout(() => { timer = null; onAutosave() }, interval === "immediate" ? 100 : Number(interval) * 1000)
+    }
+    window.addEventListener("zihuabu-stored", schedule)
+    return () => { window.removeEventListener("keydown", listener); window.removeEventListener("zihuabu-stored", schedule); if (timer) clearTimeout(timer) }
+  }, [])
 
   function tree(folderId: string | null, parentId: string | null) {
     const folders = parentId ? [] : project.folders.filter((entry) => !entry.deleted && entry.parent_folder_id === folderId)
@@ -206,7 +363,25 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     if (!folders.length && !documents.length) return null
     return <ul className="ml-2 border-l border-rule pl-1">
       {folders.map((entry) => <li key={entry.id}>
-        <button type="button" onClick={() => setFolder(folder === entry.id ? null : entry.id)} className={`flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-left text-sm ${folder === entry.id ? "bg-paper font-medium" : "hover:bg-paper"}`}><Folder className="size-4 shrink-0" /><span className="truncate">{entry.name}</span></button>
+        <div className="flex items-center">
+          <button type="button" onClick={() => setFolder(folder === entry.id ? null : entry.id)} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1.5 text-left text-sm ${folder === entry.id ? "bg-paper font-medium" : "hover:bg-paper"}`}><Folder className="size-4 shrink-0" /><span className="truncate">{entry.name}</span></button>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("Options for {0}", entry.name)}><MoreHorizontal /></Button>} />
+            <DropdownMenuContent className="w-44">
+              <DropdownMenuItem onClick={() => {
+                const name = window.prompt(t("Folder name"), entry.name)?.trim().slice(0, 120)
+                if (name) perform(editFolder(entry.id, { name }))
+              }}>{t("Rename folder")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => moveDialog({ id: entry.id, kind: "folder", title: entry.name, home: entry.parent_folder_id })}>{t("Move folder")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => {
+                if (window.confirm(t("Move folder “{0}” and its contents to the trash?", entry.name))) {
+                  perform(editFolder(entry.id, { deleted: true }))
+                  if (folder && folderPath(folder, entry.id) === null) setFolder(null)
+                }
+              }}>{t("Move to trash")}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
         {tree(entry.id, null)}
       </li>)}
       {documents.map((item) => <li key={item.id}>
@@ -222,6 +397,38 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     documentId={doc.id} title={doc.title} editable compact={compact} icon={doc.icon ?? null} />
   const breadcrumb = doc && <DocumentBreadcrumb projectName={project.name} projectIcon={project.icon} trail={trail} current={doc.title} currentIcon={doc.icon} />
   return <>
+    <QuickStart open={guide} onOpen={setGuide} />
+    <Dialog open={!!move} onOpenChange={(open) => { if (!open) setMove(null) }}>
+      <DialogContent>
+        <DialogTitle>{move && t("Move “{0}”", move.title)}</DialogTitle>
+        <label>{t("Destination folder")}
+          <select className="mt-1 block w-full rounded border border-rule bg-sheet p-2" value={moveTo} onChange={(event) => setMoveTo(event.target.value)}>
+            <option value="">{t("Project root")}</option>
+            {project.folders.flatMap((entry) => {
+              const label = folderPath(entry.id, move?.kind === "folder" ? move.id : null)
+              return label ? [<option key={entry.id} value={entry.id}>{label}</option>] : []
+            })}
+          </select>
+        </label>
+        <Button onClick={() => {
+          if (!move) return
+          if (move.kind === "folder") perform(editFolder(move.id, { parent_folder_id: moveTo || null }))
+          else perform(session.patch(move.id, { folder_id: moveTo || null }))
+          setMove(null)
+        }}>{t("Move")}</Button>
+      </DialogContent>
+    </Dialog>
+    <CommandDialog open={commandsOpen} onOpen={setCommandsOpen} commands={commands} />
+    <SettingsDialog open={settings} onOpen={setSettings} commands={commands} />
+    <ExportDialog open={exportOptions} onOpen={setExportOptions} project={project} document={doc?.id ?? ""} locale={locale} />
+    {presentation && <Presentation steps={presentation} onClose={() => {
+      setPresentation(null)
+      if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+    }} />}
+    <SearchPanel open={search} onOpen={setSearch} projectId={project.id} reload={session.reload} go={(hit) => {
+      const parameters = new URLSearchParams(hit.object ? { focus: hit.object } : {})
+      router.push(`/workspace/${hit.project}/d/${hit.document}${parameters.size ? `?${parameters}` : ""}`)
+    }} />
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-rule px-3 py-1.5">
       <Link href="/" className={buttonVariants({ variant: "ghost", size: "sm" })}><ArrowLeft />{t("Projects")}</Link>
       <Button variant="ghost" size="sm" className="sm:hidden" aria-expanded={nav} onClick={() => setNav(!nav)}>{t("Documents")}</Button>
@@ -229,7 +436,10 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
         const name = window.prompt(t("Project name"), project.name)?.trim().slice(0, 120)
         if (name) perform(session.change((value) => ({ ...value, name })))
       }}>{project.name}</Button>
-      <Button variant="outline" size="sm" disabled={exporting} className="ml-auto" onClick={() => void exportZip()}><FileArchive />{t(exporting ? "Exporting…" : "Export project")}</Button>
+      <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setSearch(true)}><Search />{t("Search")}</Button>
+      {doc?.type === "whiteboard" && <Button size="sm" variant="outline" onClick={present}><PresentIcon />{t("Presentation")}</Button>}
+      <Button size="icon-sm" variant="ghost" onClick={() => setCommandsOpen(true)} aria-label={t("Command palette")}><Menu /></Button>
+      <Button variant="outline" size="sm" disabled={exporting} onClick={() => void exportZip()}><FileArchive />{t(exporting ? "Exporting…" : "Export project")}</Button>
     </div>
     {status && <p role="status" className="shrink-0 border-b border-rule px-4 py-1.5 text-sm text-graphite">{t(status)}</p>}
     <div className="relative flex min-h-0 flex-1">
@@ -241,12 +451,14 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
         </div>
         <nav className="flex-1 overflow-auto p-2" aria-label={t("Documents")}>{tree(null, null)}
           <Button size="sm" variant="ghost" aria-expanded={trash} className="mt-2" onClick={() => setTrash(!trash)}><Trash2 />{t("Trash")}</Button>
+          {trash && project.folders.filter((item) => item.deleted).map((item) => <Button key={item.id} variant="ghost" size="sm"
+            className="w-full justify-start" onClick={() => perform(editFolder(item.id, { deleted: false }))}><Folder />{t("Restore")} {item.name}</Button>)}
           {trash && project.documents.filter((item) => item.deleted).map((item) => <Button key={item.id} variant="ghost" size="sm" className="w-full justify-start" onClick={() => perform(session.patch(item.id, { deleted: false }))}>{t("Restore")} {item.title}</Button>)}
         </nav>
       </aside>
       <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {doc ? doc.type === "whiteboard"
-          ? <WhiteboardDocument key={doc.id} documentId={doc.id} editable context={{ ...context, whiteboardId: doc.id }} user={{ ...user, name: t("You") }} repository={null}
+          ? <WhiteboardDocument key={doc.id} documentId={doc.id} editable context={{ ...context, whiteboardId: doc.id, focus: new URLSearchParams(query).get("focus") ?? undefined }} user={{ ...user, name: t("You") }} repository={null}
             breadcrumb={breadcrumb} title={title(true)} actions={<Button size="icon-sm" variant="ghost" aria-label={t("Move document to trash")} onClick={() => perform(session.patch(doc.id, { deleted: true }))}><Trash2 /></Button>} />
           : <div className="flex min-h-0 flex-1 flex-col overflow-auto">
             <div className="flex items-center justify-end px-3 py-1">

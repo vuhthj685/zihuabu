@@ -1,0 +1,173 @@
+import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText, type XmlFragment } from "yjs"
+
+import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
+import { readLayers } from "@/lib/whiteboard/layers"
+import { canvasOptions, edgesMap, nodesMap } from "@/lib/whiteboard/schema"
+
+import { get, listProjects, saveState, updateProject, type BrowserDocument } from "./database"
+import { visibleDocuments } from "./workspace"
+
+export type MatchOptions = { exactCase: boolean; whole: boolean }
+type Field = "title" | "description" | "label" | "layer" | "paragraph" | "document"
+export type SearchHit = { project: string; document: string; path: string; field: Field; object: string; value: string }
+
+function expression(needle: string, { exactCase, whole }: MatchOptions) {
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const token = "[\\p{L}\\p{N}_]"
+  return new RegExp(whole ? `(?<!${token})${escaped}(?!${token})` : escaped, exactCase ? "gu" : "giu")
+}
+
+function textNodes(fragment: XmlFragment): XmlText[] {
+  return fragment.toArray().flatMap((item) => item instanceof XmlText ? [item] : item instanceof XmlElement ? textNodes(item) : [])
+}
+
+function words(text: XmlText) {
+  return text.toDelta().map(({ insert }: { insert: string | object }) => typeof insert === "string" ? insert : "\ufffc").join("")
+}
+
+function pathFor(row: BrowserDocument, byId: Map<string, BrowserDocument>) {
+  const names = [row.title]
+  const visited = new Set([row.id])
+  for (let id = row.parent_document_id; id && !visited.has(id);) {
+    visited.add(id)
+    const parent = byId.get(id)
+    if (!parent) break
+    names.unshift(parent.title)
+    id = parent.parent_document_id
+  }
+  return names.join(" / ")
+}
+
+async function open(id: string) {
+  const state = await get<Uint8Array>("states", id)
+  const doc = new Doc()
+  if (state) applyUpdate(doc, state)
+  return doc
+}
+
+export async function findInProjects(projectId: string | null, needle: string, options: MatchOptions, signal: AbortSignal) {
+  if (!needle.trim()) return []
+  const hits: SearchHit[] = []
+  const projects = projectId ? [await get<Awaited<ReturnType<typeof listProjects>>[number]>("projects", projectId)].filter((p) => p !== undefined) : await listProjects()
+  for (const project of projects) {
+    const rows = visibleDocuments(project)
+    const byId = new Map(rows.map((row) => [row.id, row]))
+    for (const row of rows) {
+      signal.throwIfAborted()
+      const path = `${project.name} / ${pathFor(row, byId)}`
+      const add = (field: Field, object: string, value: unknown) => {
+        if (hits.length < 1600 && typeof value === "string" && value.search(expression(needle, options)) >= 0)
+          hits.push({ project: project.id, document: row.id, field, object, value, path })
+      }
+      add("document", "", row.title)
+      const doc = await open(row.id)
+      try {
+        if (row.type === "whiteboard") {
+          for (const [id, node] of nodesMap(doc)) {
+            add("title", id, node.get("title"))
+            add("description", id, node.get("description"))
+          }
+          for (const [id, edge] of edgesMap(doc)) add("label", id, edge.get("label"))
+          for (const layer of readLayers(doc)) add("layer", layer.id, layer.title)
+        } else textNodes(doc.getXmlFragment(TEXT_FRAGMENT)).forEach((node, i) => add("paragraph", String(i), words(node)))
+      } finally { doc.destroy() }
+      if (hits.length >= 1600) return hits
+    }
+  }
+  return hits
+}
+
+type Patch = { hit: SearchHit; search: RegExp; first: boolean; replacement: string }
+type Reversal = { hit: SearchHit; previous: string; next: string; edits?: { start: number; from: string; to: string }[] }
+
+async function writeChanges(patches: Patch[], preceding?: Reversal[]) {
+  const byDocument = new Map<string, Patch[]>()
+  const changes: Reversal[] = []
+  const titles = new Map<string, Map<string, Reversal>>()
+  for (const patch of patches) {
+    const list = byDocument.get(patch.hit.document) ?? []
+    list.push(patch)
+    byDocument.set(patch.hit.document, list)
+  }
+  for (const [id, batch] of byDocument) {
+    const doc = await open(id)
+    let dirty = false
+    try {
+      doc.transact(() => {
+        for (const { hit, search, first, replacement } of batch) {
+          const previous = preceding?.find((entry) => entry.hit === hit)
+          if (preceding && !previous) continue
+          const change = (input: unknown) => {
+            if (typeof input !== "string" || input !== (previous?.next ?? hit.value)) return null
+            const edits = previous?.edits?.map(({ start, from, to }) => ({ start, from: to, to: from }))
+              ?? [...input.matchAll(search)].slice(0, first ? 1 : undefined).map((match) => ({ start: match.index, from: match[0], to: replacement }))
+            let next = input
+            for (const edit of edits.slice().reverse()) next = next.slice(0, edit.start) + edit.to + next.slice(edit.start + edit.from.length)
+            if (next === input) return null
+            let delta = 0
+            const positions = edits.map((edit) => {
+              const position = { ...edit, start: edit.start + delta }
+              delta += edit.to.length - edit.from.length
+              return position
+            })
+            changes.push({ hit, previous: input, next, edits: positions })
+            return { next, edits }
+          }
+          if (hit.field === "paragraph") {
+            const text = textNodes(doc.getXmlFragment(TEXT_FRAGMENT))[Number(hit.object)]
+            const operation = text && change(words(text))
+            if (!operation) continue
+            const segments = text.toDelta() as { insert: string | object; attributes?: Record<string, unknown> }[]
+            for (const edit of operation.edits.slice().reverse()) {
+              let offset = 0
+              const run = segments.find((segment) => {
+                offset += typeof segment.insert === "string" ? segment.insert.length : 1
+                return edit.start < offset
+              })
+              text.delete(edit.start, edit.from.length)
+              if (edit.to) text.insert(edit.start, edit.to, run?.attributes)
+            }
+            dirty = true
+          } else if (hit.field === "layer") {
+            const layers = readLayers(doc)
+            const layer = layers.find(({ id }) => id === hit.object)
+            const operation = layer && change(layer.title)
+            if (!operation) continue
+            canvasOptions(doc).set("layers", layers.map((row) => row.id === hit.object ? { ...row, title: operation.next } : row))
+            dirty = true
+          } else if (hit.field === "document") {
+            const operation = change(previous?.next ?? hit.value)
+            if (operation) {
+              const project = titles.get(hit.project) ?? new Map()
+              project.set(hit.document, changes.at(-1)!)
+              titles.set(hit.project, project)
+            }
+          } else {
+            const object = hit.field === "label" ? edgesMap(doc).get(hit.object) : nodesMap(doc).get(hit.object)
+            const operation = object && change(object.get(hit.field))
+            if (!operation) continue
+            object.set(hit.field, operation.next)
+            dirty = true
+          }
+        }
+      })
+      if (dirty) {
+        await saveState(id, encodeStateAsUpdate(doc))
+        window.dispatchEvent(new CustomEvent("zihuabu-document-edit", { detail: id }))
+      }
+    } finally { doc.destroy() }
+  }
+  for (const [project, renames] of titles) await updateProject(project, (value) => ({
+    ...value, documents: value.documents.map((row) => {
+      const change = renames.get(row.id)
+      return change && row.title === change.previous ? { ...row, title: change.next.slice(0, 200) } : row
+    }),
+  }))
+  return changes
+}
+
+export async function replaceHits(hits: SearchHit[], query: string, options: MatchOptions, replacement: string, first = false) {
+  const patches = hits.map((hit) => ({ hit, search: expression(query, options), first, replacement }))
+  const changes = await writeChanges(patches)
+  return async () => { await writeChanges(patches, changes) }
+}

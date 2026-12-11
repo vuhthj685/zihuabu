@@ -8,6 +8,7 @@ import {
   BackgroundVariant,
   ConnectionMode,
   Controls,
+  MiniMap,
   Panel,
   ReactFlow,
   ReactFlowProvider,
@@ -15,8 +16,9 @@ import {
   useNodesInitialized,
   useReactFlow,
   useStoreApi,
+  type NodeChange,
 } from "@xyflow/react"
-import { Copy, LayoutGrid, Trash2 } from "lucide-react"
+import { CircleDot, Copy, Map as MapIcon, Eraser, Layers3, Lasso, LayoutGrid, Pencil, Trash2 } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useTheme } from "next-themes"
 import { useRouter } from "next/navigation"
@@ -35,6 +37,7 @@ import { useDocumentStore } from "@/lib/documents/store"
 import type { ProjectSource } from "@/lib/github/source"
 import { useProjectAddresses } from "@/components/project-addresses"
 import { adoptions } from "@/lib/whiteboard/adopt"
+import { visibleInLayers } from "@/lib/whiteboard/layers"
 import { arrange } from "@/lib/whiteboard/arrange"
 import { collectClip, placeClip, type Clip } from "@/lib/whiteboard/clipboard"
 import type { Diagram } from "@/lib/mermaid/diagram"
@@ -44,9 +47,12 @@ import type { WhiteboardContext } from "@/lib/whiteboard/description-document"
 import { setLocked } from "@/lib/whiteboard/lock"
 import { isFreePlanStorageLimit, MEDIA_ACCEPT, mediaDocumentId } from "@/lib/whiteboard/media"
 import { nearestBox, placeNext, type Direction } from "@/lib/whiteboard/keyboard-drawing"
+import { parallelOffsets } from "@/lib/whiteboard/edge-path"
+import { useCanvasPreferences } from "@/lib/whiteboard/preferences"
+import { boundaryIdentity } from "@/lib/whiteboard/nested"
 import { sidesOf } from "@/lib/whiteboard/sides"
 import { copyMediaTo } from "@/lib/whiteboard/media-upload"
-import { DEFAULT_SIZE, LINK_PLAIN_HEIGHT, parseLinkUrl, type NodeKind, type WbEdge, type WbNode } from "@/lib/whiteboard/schema"
+import { COLORS, DEFAULT_SIZE, LINK_PLAIN_HEIGHT, parseLinkUrl, type ColorKey, type NodeKind, type WbEdge, type WbNode } from "@/lib/whiteboard/schema"
 import {
   useWhiteboard,
   type FlowEdge,
@@ -54,12 +60,14 @@ import {
 } from "@/lib/whiteboard/use-whiteboard"
 
 import { WhiteboardActionsContext, type NameEnd } from "./actions-context"
+import { DrawingSurface, InkNode, insideLasso, LayerPanel } from "./canvas-tools"
 import { Cursors } from "./cursors"
 import { edgeTypes } from "./edge"
 import { HintBar, isModKey, KEYS, type HintState } from "./hint-bar"
 import { Inspector } from "./inspector"
 import { mediaOnClipboard } from "./media-release"
 import { nodeTypes } from "./nodes"
+import { BoundaryNode, connectionBelongsOnCanvas, ExpandedCanvasNode, useNestedCanvas } from "./nested-canvas"
 import { PagePeek } from "./page-peek"
 import { PanelResizer, usePanelWidth } from "./panel-resizer"
 import { ShortcutSheet, useShortcutsOpen } from "./shortcuts"
@@ -73,6 +81,8 @@ const MermaidPasteDialog = dynamic(
   () => import("./mermaid-paste-dialog").then((module) => module.MermaidPasteDialog),
   { ssr: false }
 )
+
+const canvasNodeTypes = { ...nodeTypes, "wb-boundary": BoundaryNode, "wb-expanded": ExpandedCanvasNode, "wb-ink": InkNode }
 
 const PASTE_OFFSET = 24
 // The dots on the sheet, which a dragged box snaps to. The arrow keys nudge
@@ -147,6 +157,11 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   const showRefusal = useShowRefusal()
   const documents = useDocumentStore()
+  const preferences = useCanvasPreferences()
+  const browser = Boolean(documents.readWhiteboard)
+  const snapEnabled = !browser || preferences.snap
+  const paper = !browser || preferences.background === "paper" ? "var(--paper)" : preferences.background === "warm"
+    ? "color-mix(in oklab, var(--paper) 93%, #d99118)" : "color-mix(in oklab, var(--paper) 94%, var(--ink))"
   const followHeld = useHeldContent(context)
   const wb = useWhiteboard(provider.doc, canEdit, followHeld)
   const flow = useReactFlow<FlowNode, FlowEdge>()
@@ -177,6 +192,16 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const [pendingLinks, setPendingLinks] = useState<ReadonlySet<string>>(new Set())
   const [shortcutsOpen, setShortcutsOpen] = useShortcutsOpen()
   const panel = usePanelWidth(root)
+  const [mapOpen, setMapOpen] = useState(false)
+  const [pinMode, setPinMode] = useState(false)
+  const [shapeToDraw, setShapeToDraw] = useState<NodeKind | null>(null)
+  const [ring, setRing] = useState<{ x: number; y: number } | null>(null)
+  const gesture = useRef<{ time: number; points: { x: number; y: number }[] } | null>(null)
+  const lastTap = useRef(0)
+  const [layersOpen, setLayersOpen] = useState(false)
+  const [drawing, setDrawing] = useState<"pen" | "eraser" | "lasso" | null>(null)
+  const [brushColor, setBrushColor] = useState<ColorKey>("blue")
+  const [brushWidth, setBrushWidth] = useState(3)
 
   // React Flow's own fit on mount measures before every node has a size, so
   // a sheet opened with the sidebar beside it came up off centre. Fit again
@@ -189,6 +214,21 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     void flow.fitView(FIT_VIEW)
   }, [nodesInitialized, context.whiteboardId, flow])
 
+  const focused = useRef<string | null>(null)
+  useEffect(() => {
+    const id = context.focus
+    if (!id || id === focused.current || !nodesInitialized) return
+    const node = flow.getInternalNode(id)
+    const edge = flow.getEdge(id)
+    if (!node && !edge) return
+    focused.current = id
+    wb.setNodes((rows) => rows.map((row) => ({ ...row, selected: row.id === id })))
+    wb.setEdges((rows) => rows.map((row) => ({ ...row, selected: row.id === id })))
+    const target = node?.internals.positionAbsolute
+    if (target) void flow.setCenter(target.x + (node.measured.width ?? 0) / 2, target.y + (node.measured.height ?? 0) / 2, { zoom: 1, duration: 200 })
+    else if (edge) void flow.fitView({ ...FIT_VIEW, nodes: [{ id: edge.source }, { id: edge.target }], duration: 200 })
+  }, [context.focus, flow, nodesInitialized, wb])
+
   function lock(next: boolean) {
     setLocked(provider.doc, next)
     toast.message(next ? translate("Locked. Nothing here changes until someone unlocks it.") : translate("Unlocked."))
@@ -198,16 +238,20 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // on the paper, unless the box was tapped first: a box moves only once it
   // is selected. With a mouse, any box can be dragged.
   const [coarse] = useState(() => matchMedia("(pointer: coarse)").matches)
-  const nodes = useMemo(
-    () => (coarse ? wb.nodes.map((node) => (node.selected ? node : { ...node, draggable: false })) : wb.nodes),
-    [coarse, wb.nodes]
-  )
+  const visible = useMemo(() => visibleInLayers(wb.nodes.map(({ data }) => data.wb),
+    wb.edges.flatMap(({ data }) => data ? [data.wb] : []), wb.layers), [wb.nodes, wb.edges, wb.layers])
+  const nodes = useMemo(() => {
+    const ids = new Set(visible.nodes.map(({ id }) => id))
+    return wb.nodes.filter((node) => ids.has(node.id)).map((node) => coarse && !node.selected ? { ...node, draggable: false } : node)
+  }, [coarse, wb.nodes, visible.nodes])
+
+  const nested = useNestedCanvas(context.whiteboardId, nodes, resolvedTheme === "dark" ? "dark" : "light", !browser || preferences.showPorts)
 
   // Every arrow by the sides its nodes face each other with, where the nodes
   // are now, a node being dragged included, so an arrow follows a box round
   // instead of looping back across it (lib/whiteboard/sides.ts).
   const edges = useMemo(() => {
-    const byId = new Map(wb.nodes.map((node) => [node.id, node]))
+    const byId = new Map(nested.nodes.map((node) => [node.id, node]))
     const absolute = (node: FlowNode) => {
       let { x, y } = node.position
       for (let parent = node.parentId && byId.get(node.parentId); parent; parent = parent.parentId && byId.get(parent.parentId)) {
@@ -222,17 +266,22 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
         height: node.measured?.height ?? node.height ?? node.data.wb.height ?? size.height ?? 0,
       }
     }
-    return wb.edges.map((edge) => {
+    const ids = new Set(visible.edges.map(({ id }) => id))
+    const visibleEdges = wb.edges.filter(({ id }) => ids.has(id))
+    const lanes = parallelOffsets(visibleEdges, (edge) => edge, ({ data }) => data?.wb.shape === "step" && !data.wb.points?.length)
+    return nested.projectEdges(visibleEdges.map((edge) => {
       const source = byId.get(edge.source)
       const target = byId.get(edge.target)
       if (!source || !target || !edge.data) return edge
       const sides = sidesOf(edge.data.wb, absolute(source), absolute(target))
-      return sides.sourceHandle === edge.sourceHandle && sides.targetHandle === edge.targetHandle ? edge : { ...edge, ...sides }
-    })
-  }, [wb.nodes, wb.edges])
+      const lane = lanes.get(edge.id)
+      return sides.sourceHandle === edge.sourceHandle && sides.targetHandle === edge.targetHandle && lane === undefined
+        ? edge : { ...edge, ...sides, data: lane === undefined ? edge.data : { ...edge.data, lane } }
+    }))
+  }, [nested, wb.edges, visible.edges])
 
-  const selectedNodes = useMemo(() => wb.nodes.filter((node) => node.selected), [wb.nodes])
-  const selectedEdges = useMemo(() => wb.edges.filter((edge) => edge.selected), [wb.edges])
+  const selectedNodes = useMemo(() => nodes.filter((node) => node.selected), [nodes])
+  const selectedEdges = useMemo(() => edges.filter((edge) => edge.selected), [edges])
 
   // The panel shows when exactly one object is selected.
   const selection = useMemo(() => {
@@ -309,10 +358,24 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     }
   })
   const finishNaming = useCallback((nodeId: string, end: NameEnd) => endNaming.current(nodeId, end), [])
+  const toggleExpansion = useCallback((id: string) => {
+    const node = wb.nodes.find((item) => item.id === id)?.data.wb
+    if (canEdit && node?.docType === "whiteboard" && node.docId)
+      wb.updateNode(id, { expanded: node.expanded ? undefined : true })
+  }, [canEdit, wb])
+  const canExpand = !!documents.readWhiteboard && canEdit
   const actions = useMemo(
-    () => ({ openObject, repository, naming, rename, finishNaming, pendingLinks }),
-    [openObject, repository, naming, rename, finishNaming, pendingLinks]
+    () => ({ openObject, repository, naming, rename, finishNaming, pendingLinks, toggleExpansion: canExpand ? toggleExpansion : undefined, patchEdge: canExpand ? wb.updateEdge : undefined }),
+    [openObject, repository, naming, rename, finishNaming, pendingLinks, canExpand, toggleExpansion, wb.updateEdge]
   )
+  const updateProjectedNodes = (changes: NodeChange<FlowNode>[]) => wb.onNodesChange(changes.flatMap((change) => {
+    if (!("id" in change) || boundaryIdentity(change.id)) return []
+    const offset = nested.offsets.get(change.id)
+    if (offset && change.type === "position" && change.position) {
+      return [{ ...change, position: { ...change.position, x: change.position.x - offset } }]
+    }
+    return [change]
+  }))
 
   // Keep the index of references in step with the content (R1.7). Debounced,
   // and keyed on the links alone so moving things around does not trigger it.
@@ -369,8 +432,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const width = DEFAULT_SIZE[kind].width ?? 0
     // A text node grows with its text; addNode centres it as 40 high.
     const height = DEFAULT_SIZE[kind].height ?? 40
-    const snap = (middle: number, side: number) => Math.round((middle - side / 2) / GRID) * GRID + side / 2
-    selectOnly([wb.addNode(kind, { x: snap(spot.x, width), y: snap(spot.y, height) })])
+    const snap = (middle: number, side: number) => snapEnabled ? Math.round((middle - side / 2) / GRID) * GRID + side / 2 : middle
+    selectOnly([wb.addNode(kind, { x: snap(spot.x, width), y: snap(spot.y, height) }, browser ? { title: preferences.defaultName, fontSize: preferences.fontSize === 13 ? undefined : preferences.fontSize } : undefined)])
   }
 
   // The innermost group under a point, leaving out the ones `skip` names and
@@ -411,7 +474,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const uploadFiles = useMediaUploads({ wb, home: mediaHome, settle: settleInGroup, onAdded: selectOnly })
 
   function addition(what: Addition, at: { x: number; y: number } | null = null) {
-    if (what !== "media") return add(what, at)
+    if (what !== "media") {
+      if (browser && preferences.shapeSize === "draw") { setDrawing(null); setShapeToDraw(what); return }
+      return add(what, at)
+    }
     mediaAt.current = at
     filePicker.current?.click()
   }
@@ -511,8 +577,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     )
   }
 
-  function insert(clip: Clip, delta: { x: number; y: number }, underPointer: boolean) {
-    const placed = placeClip(clip, delta, (node, absolute) => {
+  function place(clip: Clip, delta: { x: number; y: number }, underPointer: boolean) {
+    return placeClip(clip, delta, (node, absolute) => {
       // Pasted somewhere else, a copy joins whatever group it lands on.
       if (underPointer)
         return groupAt(
@@ -523,7 +589,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       const parent = node.parentId ? flow.getInternalNode(node.parentId) : undefined
       return parent ? { id: parent.id, ...parent.internals.positionAbsolute } : null
     })
-    selectOnly(wb.insertCopies(placed, clip.edges))
+  }
+
+  function insert(clip: Clip, delta: { x: number; y: number }, underPointer: boolean) {
+    selectOnly(wb.insertCopies(place(clip, delta, underPointer), clip.edges))
   }
 
   function copy() {
@@ -618,7 +687,29 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   function duplicate() {
     const clip = canEdit && clipOfSelection()
-    if (clip) insert(clip, { x: PASTE_OFFSET, y: PASTE_OFFSET }, false)
+    if (!clip) return
+    const offset = { x: PASTE_OFFSET, y: PASTE_OFFSET }
+    const copyBranches = documents.copyBranches
+    const hasChild = [...clip.nodes, ...clip.edges].some((object) => object.docId)
+    if (!copyBranches || !hasChild || !window.confirm(translate("Include nested canvases and documents in this copy?"))) {
+      insert(clip, offset, false)
+      return
+    }
+    const ids = new Map([...clip.nodes, ...clip.edges].map(({ id }) => [id, crypto.randomUUID()]))
+    void copyBranches(context.whiteboardId, ids).then((copies) => {
+      const nodes = place(clip, offset, false).map((node) => {
+        const id = ids.get(node.id)!
+        const docId = copies.get(id) ?? null
+        return { ...node, id, docId, docType: docId ? node.docType : null,
+          expanded: docId ? node.expanded : undefined, parentId: node.parentId && (ids.get(node.parentId) ?? node.parentId) }
+      })
+      const arrows = clip.edges.map((edge) => {
+        const id = ids.get(edge.id)!
+        const docId = copies.get(id) ?? null
+        return { ...edge, id, docId, docType: docId ? edge.docType : null, source: ids.get(edge.source)!, target: ids.get(edge.target)! }
+      })
+      selectOnly(wb.insertDrawn(nodes, arrows))
+    }).catch(() => toast.error(translate("The nested canvas could not be copied.")))
   }
 
   function removeSelection() {
@@ -850,13 +941,22 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       else if (key === "x" && !textSelected) run(cut)
       else if (key === "d") run(duplicate)
       else if (key === "a") run(() => select(true))
+      else if (key === "g" && event.shiftKey && canExpand && selectedId) run(() => toggleExpansion(selectedId))
       return
+    }
+    if (event.altKey && key === "backspace" && context.via.length) {
+      const trail = context.via.slice(0, -1)
+      return run(() => router.push(addresses.href(context.via.at(-1)!, trail)))
     }
     if (event.altKey && !event.ctrlKey && !event.metaKey && key.startsWith("arrow"))
       return run(() => moveSelection(key.slice(5) as Direction))
     if (event.altKey || event.ctrlKey || event.metaKey) return
 
     // Only when there is a selection to clear: Escape has other jobs too.
+    if (key === "escape" && (drawing || shapeToDraw || ring || pinMode)) return run(() => { setDrawing(null); setShapeToDraw(null); setRing(null); setPinMode(false) })
+    if (canEdit && documents.readWhiteboard && (key === "p" || key === "x" || key === "l")) {
+      return run(() => setDrawing(key === "p" ? "pen" : key === "x" ? "eraser" : "lasso"))
+    }
     if (key === "escape" && selectedNodes.length + selectedEdges.length) run(() => select(false))
     else if (key === "escape") return
     else if (key === "?") run(() => setShortcutsOpen(!shortcutsOpen))
@@ -947,10 +1047,30 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       className="relative flex size-full"
       style={{ ["--panel-width" as string]: `${panel.width}px` }}
     >
-      <CanvasMenu enabled={canEdit} media={documents.can.media} onAdd={addition}>
+      <CanvasMenu enabled={canEdit && (!browser || preferences.toolStyle !== "ring")} media={documents.can.media} onAdd={addition}>
       <div
         ref={wrapper}
         className="@container relative min-w-0 flex-1 bg-paper"
+        style={{ backgroundColor: paper }}
+        onTouchStart={(event) => {
+          if (!browser || !canEdit || event.touches.length !== 2) return
+          gesture.current = { time: Date.now(), points: Array.from(event.touches, ({ clientX: x, clientY: y }) => ({ x, y })) }
+        }}
+        onTouchMove={(event) => {
+          if (gesture.current && Array.from(event.touches).some((touch, index) => {
+            const start = gesture.current?.points[index]
+            return !start || Math.hypot(start.x - touch.clientX, start.y - touch.clientY) > 15
+          })) gesture.current = null
+        }}
+        onTouchEnd={(event) => {
+          if (!gesture.current || event.touches.length) return
+          if (Date.now() - gesture.current.time < 280) {
+            if (Date.now() - lastTap.current < 380) { wb.undo(); lastTap.current = 0 }
+            else lastTap.current = Date.now()
+          }
+          gesture.current = null
+        }}
+        onTouchCancel={() => { gesture.current = null }}
         onPointerMove={(event) => (pointer.current = { x: event.clientX, y: event.clientY })}
         onPointerLeave={() => (pointer.current = null)}
         // Files dragged in from the desktop. Always taken, even when they
@@ -984,15 +1104,42 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             the canvas. A finger on a touch screen pans. */}
         <ReactFlow
           ariaLabelConfig={ariaLabelConfig}
-          nodes={nodes}
+          nodes={nested.nodes}
           edges={edges}
-          nodeTypes={nodeTypes}
+          nodeTypes={canvasNodeTypes}
           edgeTypes={edgeTypes}
-          onNodesChange={wb.onNodesChange}
+          onNodesChange={updateProjectedNodes}
           onEdgesChange={wb.onEdgesChange}
-          onConnect={wb.onConnect}
+          onConnect={(connection) => {
+            if (!connectionBelongsOnCanvas(connection.source, connection.target)) return
+            const ports = [connection.source, connection.target].flatMap((id) => nested.seeds.get(id) ?? [])
+            wb.onConnect(connection, ports, browser ? preferences.line : undefined)
+          }}
+          onConnectEnd={(event, connection) => {
+            const from = connection.fromNode
+            if (!pinMode || !canEdit || connection.isValid || !from || !connection.to ||
+              !(event.target instanceof Element) || !event.target.closest(".react-flow__pane")) return
+            const id = `pin:${crypto.randomUUID()}`
+            const pin = { id, x: connection.to.x - 8, y: connection.to.y - 8 }
+            const start = { id: from.id, handle: connection.fromHandle?.id ?? null }
+            const end = { id, handle: null }
+            const [source, target] = connection.fromHandle?.type === "target" ? [end, start] : [start, end]
+            wb.onConnect({ source: source.id, target: target.id, sourceHandle: source.handle, targetHandle: target.handle },
+              [nested.seeds.get(from.id)].flatMap((port) => port ?? []), preferences.line, pin)
+            setPinMode(false)
+          }}
+          onPaneClick={() => setRing(null)}
+          onPaneContextMenu={(event) => {
+            if (!canEdit || !browser || preferences.toolStyle !== "ring") return
+            event.preventDefault()
+            event.stopPropagation()
+            const bounds = wrapper.current?.getBoundingClientRect()
+            if (bounds) setRing({ x: Math.max(68, Math.min(bounds.width - 68, event.clientX - bounds.x)),
+              y: Math.max(68, Math.min(bounds.height - 68, event.clientY - bounds.y)) })
+          }}
+          isValidConnection={({ source, target }) => connectionBelongsOnCanvas(source, target)}
           onNodeDragStop={onNodeDragStop}
-          snapToGrid
+          snapToGrid={snapEnabled}
           snapGrid={[GRID, GRID]}
           onNodeDoubleClick={(_, node) => {
             const { wb: object } = node.data
@@ -1013,7 +1160,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           selectionMode={SelectionMode.Partial}
           nodesDraggable={canEdit}
           nodesConnectable={canEdit}
-          edgesReconnectable={false}
+          edgesReconnectable={canEdit && !!documents.readWhiteboard}
+          onReconnect={(edge, connection) => {
+            if (!edge.id.includes(":projection:") && connectionBelongsOnCanvas(connection.source, connection.target) &&
+              (!boundaryIdentity(connection.source) || wb.nodes.some(({ id }) => id === connection.source)) &&
+              (!boundaryIdentity(connection.target) || wb.nodes.some(({ id }) => id === connection.target)))
+              wb.reconnect(edge.id, connection)
+          }}
           // Deleting is done here, so that nodes and arrows go in one step.
           deleteKeyCode={null}
           connectionRadius={24}
@@ -1026,7 +1179,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           data-locked={canEdit ? undefined : ""}
         >
           {/* Drafting paper: a non-photo blue grid that never competes with the ink. */}
-          <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.5} color="var(--blueline)" bgColor="var(--paper)" />
+          {(!browser || preferences.grid !== "none") && <Background
+            variant={!browser || preferences.grid === "dots" ? BackgroundVariant.Dots : preferences.grid === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Cross}
+            gap={GRID} size={1.5} color="var(--blueline)" bgColor={paper} />}
+          {mapOpen && <MiniMap position="bottom-left" className="!ml-14 !h-20 !w-32 sm:!h-30 sm:!w-48" pannable zoomable />}
           <Controls showInteractive={false} fitViewOptions={FIT_VIEW} />
           {shortcutsOpen && (
             // Beside the zoom buttons, clear of the tools and the panel.
@@ -1049,7 +1205,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           )}
 
           {editable && (
-            <Panel position="top-right">
+            <Panel position="top-right" className="!z-20">
               <WhiteboardTools
                 locked={locked}
                 media={documents.can.media}
@@ -1061,11 +1217,39 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               />
             </Panel>
           )}
+          {canEdit && documents.readWhiteboard && (
+            <Panel position="bottom-right" className="!z-20">
+              <div className="flex justify-end gap-1 rounded-lg border border-rule bg-sheet p-1 shadow-sm">
+                <Button size="icon-sm" variant="ghost" aria-label={translate("Layers")} aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Layers3 /></Button>
+                <Button size="icon-sm" variant="ghost" aria-label={translate("Mini Map")} aria-pressed={mapOpen} onClick={() => setMapOpen(!mapOpen)}><MapIcon /></Button>
+                <Button size="icon-sm" variant="ghost" aria-label={translate("Floating endpoint")} aria-pressed={pinMode}
+                  title={translate("Drag a connection onto the canvas to place a floating endpoint.")}
+                  onClick={() => { setDrawing(null); setShapeToDraw(null); setPinMode(!pinMode) }}><CircleDot /></Button>
+                {(["pen", "eraser", "lasso"] as const).map((mode) => {
+                  const Icon = mode === "pen" ? Pencil : mode === "eraser" ? Eraser : Lasso
+                  return <Button key={mode} size="icon-sm" variant={drawing === mode ? "outline" : "ghost"}
+                    aria-label={translate(mode === "pen" ? "Pen" : mode === "eraser" ? "Eraser" : "Lasso")}
+                    aria-pressed={drawing === mode} onClick={() => { setShapeToDraw(null); setDrawing(drawing === mode ? null : mode) }}><Icon /></Button>
+                })}
+                {drawing === "pen" && <>
+                  <select aria-label={translate("Pen color")} value={brushColor} onChange={(event) => setBrushColor(event.target.value as ColorKey)} className="rounded bg-sheet text-xs">
+                    {Object.entries(COLORS).map(([color, item]) => <option key={color} value={color}>{translate(item.label)}</option>)}
+                  </select>
+                  <select aria-label={translate("Pen width")} value={brushWidth} onChange={(event) => setBrushWidth(Number(event.target.value))} className="rounded bg-sheet text-xs">
+                    <option value={2}>{translate("Thin")}</option><option value={3}>{translate("Medium")}</option><option value={6}>{translate("Thick")}</option>
+                  </select>
+                </>}
+              </div>
+              {layersOpen && <div className="absolute right-0 bottom-10"><LayerPanel layers={wb.layers} active={wb.layer} onActive={wb.setActiveLayer}
+                onUpdate={wb.updateLayers} onRemove={wb.removeLayer} hasSelection={selectedNodes.length + selectedEdges.length > 0}
+                onMove={(id) => wb.moveToLayer(selectedNodes.map(({ id }) => id), selectedEdges.map(({ id }) => id), id)} /></div>}
+            </Panel>
+          )}
           <input
             ref={filePicker}
             type="file"
             multiple
-            accept={MEDIA_ACCEPT}
+            accept={browser ? `${MEDIA_ACCEPT},.pdf,.docx,.xlsx` : MEDIA_ACCEPT}
             // The + menu is the control; this only opens the dialog.
             hidden
             onChange={(event) => {
@@ -1116,7 +1300,41 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               {showHints && <HintBar state={hints} />}
             </Panel>
           )}
+          {(drawing || shapeToDraw) && canEdit && <DrawingSurface mode={shapeToDraw ? "shape" : drawing!} color={brushColor} width={brushWidth}
+            add={wb.addInk} draw={(first, last) => {
+              if (!shapeToDraw) return
+              const defaults = DEFAULT_SIZE[shapeToDraw]
+              const width = Math.max(shapeToDraw === "plain" ? 48 : 100, Math.min(2400, Math.abs(last.x - first.x)))
+              const height = Math.max(40, Math.min(2400, Math.abs(last.y - first.y)))
+              selectOnly([wb.addNode(shapeToDraw, { x: Math.min(first.x, last.x) + width / 2, y: Math.min(first.y, last.y) + height / 2 },
+                { width, height: defaults.height === undefined ? undefined : height, title: preferences.defaultName,
+                  fontSize: preferences.fontSize === 13 ? undefined : preferences.fontSize })])
+              setShapeToDraw(null)
+            }} erase={(ids) => { if (ids.length) wb.removeObjects(ids) }}
+            lasso={(path) => {
+              selectOnly(nodes.flatMap((node) => {
+                const internal = flow.getInternalNode(node.id)
+                const position = internal?.internals.positionAbsolute
+                if (!position) return []
+                const point = { x: position.x + (internal.measured.width ?? 0) / 2, y: position.y + (internal.measured.height ?? 0) / 2 }
+                return insideLasso(point, path) ? [node.id] : []
+              }))
+              setDrawing(null)
+            }} />}
         </ReactFlow>
+        {ring && !drawing && !shapeToDraw && canEdit && <div className="absolute z-20 size-0" style={{ left: ring.x, top: ring.y }}
+          role="group" aria-label={translate("Tool ring")}>
+          {(["plain", "text", "group", "media"] as const).map((item, index) => {
+            const angle = (index + 0.5) * Math.PI / 2
+            return <Button key={item} variant="outline" size="sm" className="absolute -translate-1/2 rounded-full shadow"
+              style={{ left: Math.cos(angle) * 53, top: Math.sin(angle) * 53 }} onClick={() => {
+                const bounds = wrapper.current!.getBoundingClientRect()
+                addition(item, { x: bounds.left + ring.x, y: bounds.top + ring.y }); setRing(null)
+              }}>{translate(item === "plain" ? "Box" : item === "text" ? "Text" : item === "group" ? "Group" : "Picture")}</Button>
+          })}
+          <Button size="icon-sm" variant="outline" className="absolute -translate-1/2 rounded-full" aria-label={translate("Close")}
+            onClick={() => setRing(null)}>×</Button>
+        </div>}
       </div>
       </CanvasMenu>
 
@@ -1133,7 +1351,18 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             user={user}
             repository={repository}
             onNodeChange={wb.updateNode}
-            onEdgeChange={wb.updateEdge}
+            onEdgeChange={(id, change) => {
+              if (change.fixedSides === true) {
+                const edge = edges.find((item) => item.id === id)
+                const isSide = (value?: string | null): value is "top" | "bottom" | "left" | "right" =>
+                  value === "top" || value === "bottom" || value === "left" || value === "right"
+                if (isSide(edge?.sourceHandle) && isSide(edge?.targetHandle)) {
+                  wb.updateEdge(id, { ...change, sourceHandle: edge.sourceHandle, targetHandle: edge.targetHandle })
+                  return
+                }
+              }
+              wb.updateEdge(id, change)
+            }}
             // The same as the Delete key, for a touch screen that has none.
             onDelete={canEdit ? removeSelection : undefined}
             onClose={() => setDismissed(selectedId)}

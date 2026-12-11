@@ -1,3 +1,7 @@
+import { attachmentFormat } from "./media"
+import { orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
+import { visibleInLayers, type Layer } from "./layers"
+
 import type { ProjectSource } from "@/lib/github/source"
 
 import { codeLinkOf, parseCodeUrl } from "./code-link"
@@ -405,20 +409,26 @@ function plainNode(placed: Placed, palette: Palette) {
   const geometry = shapeGeometry(node.shape, box)
   const area = geometry.text
 
-  const inner = Math.max(area.width, PLAIN_TEXT.fontSize)
+  const fontSize = node.fontSize ?? PLAIN_TEXT.fontSize
+  const lineHeight = node.fontSize ? fontSize * 1.375 : PLAIN_TEXT.lineHeight
+  const inner = Math.max(area.width, fontSize)
   // A node that stands for a repository folder says which one under its
   // name, as on the canvas: the name gives way first (two lines, not three),
   // and the path is one truncated line.
   const path = node.path ? truncate(node.path, inner, PATH_TEXT.fontSize, true) : null
   const pathRoom = path ? PATH_TEXT.lineHeight + PATH_TEXT.gap : 0
   const lines = clampLines(
-    wrap(node.title || "Untitled", inner, PLAIN_TEXT.fontSize),
-    linesThatFit(area.height - pathRoom, PLAIN_TEXT.lineHeight, path ? 2 : PLAIN_TEXT.maxLines),
+    node.id.startsWith("pin:") ? [] : wrap(node.title || "Untitled", inner, fontSize),
+    linesThatFit(area.height - pathRoom, lineHeight, path ? 2 : PLAIN_TEXT.maxLines),
     inner,
-    PLAIN_TEXT.fontSize
+    fontSize
   )
   const middle = area.x + area.width / 2
-  const top = area.y + (area.height - lines.length * PLAIN_TEXT.lineHeight - pathRoom) / 2
+  const top = area.y + (area.height - lines.length * lineHeight - pathRoom) / 2
+  const textX = node.textAlign === "left" ? area.x : node.textAlign === "right" ? area.x + area.width : middle
+  const anchor = node.textAlign === "left" ? "start" : node.textAlign === "right" ? "end" : "middle"
+  const style = node.textStyle === "italic" ? ' font-style="italic"' : ""
+  const weight = node.textStyle === "bold" ? 700 : 500
 
   // The signature: a node that holds a whiteboard is a stack of sheets, each
   // one the node's own outline moved a step.
@@ -437,16 +447,16 @@ function plainNode(placed: Placed, palette: Palette) {
     `<path d="${geometry.outline}" fill="${fill}" stroke="${stroke}" stroke-linejoin="round"/>` +
     (geometry.detail ? `<path d="${geometry.detail}" fill="none" stroke="${stroke}"/>` : "") +
     textLines(lines, {
-      x: middle,
+      x: textX,
       top,
-      lineHeight: PLAIN_TEXT.lineHeight,
-      fontSize: PLAIN_TEXT.fontSize,
-      attributes: `text-anchor="middle" font-weight="500" fill="${palette.ink}"`,
+      lineHeight,
+      fontSize,
+      attributes: `text-anchor="${anchor}" font-weight="${weight}" fill="${palette.ink}"${style}`,
     }) +
     (path
       ? textLines([path], {
           x: middle,
-          top: top + lines.length * PLAIN_TEXT.lineHeight + PATH_TEXT.gap,
+          top: top + lines.length * lineHeight + PATH_TEXT.gap,
           lineHeight: PATH_TEXT.lineHeight,
           fontSize: PATH_TEXT.fontSize,
           attributes: `text-anchor="middle" font-family="${MONO}" letter-spacing="-0.25" fill="${palette.graphite}"`,
@@ -491,17 +501,21 @@ const captionReach = ({ node, box }: Placed) => {
 
 // A picture or a video, as a frame that says which and carries its caption.
 // The file itself is not in the image: see the top of this file.
-function mediaNode(placed: Placed, palette: Palette) {
+function mediaNode(placed: Placed, palette: Palette, urls?: Map<string, string>) {
   const { node, box } = placed
   const frame = (offset: number, stroke: string) =>
     `<rect x="${n(box.x + offset + 0.5)}" y="${n(box.y + offset + 0.5)}" width="${n(box.width - 1)}" height="${n(box.height - 1)}" rx="6" fill="${palette.sheet}" stroke="${stroke}"/>`
   const icon = Math.min(24, box.width / 2, box.height / 2)
   const middle = center(box)
+  const media = node.mediaPath && urls?.get(node.mediaPath)
+  const attachment = node.mediaPath && attachmentFormat(node.mediaPath)
 
   return (
     (node.docType === "whiteboard" ? [2, 1].map((sheet) => frame(STACK_OFFSET * sheet, palette.blueline)).join("") : "") +
     frame(0, palette.rule) +
-    drawIcon(node.mediaType === "video" ? "video" : "image", middle.x - icon / 2, middle.y - icon / 2, icon, palette.graphite) +
+    (media && /^data:image\/(?:png|jpeg|gif|webp|avif);base64,[A-Za-z0-9+/=]+$/.test(media)
+      ? `<image href="${media}" x="${n(box.x + 1)}" y="${n(box.y + 1)}" width="${n(box.width - 2)}" height="${n(box.height - 2)}" preserveAspectRatio="none"/>`
+      : drawIcon(attachment ? "file" : node.mediaType === "video" ? "video" : "image", middle.x - icon / 2, middle.y - icon / 2, icon, palette.graphite)) +
     textLines(captionLines(node, box.width), {
       x: middle.x,
       top: box.y + box.height + CAPTION.gap,
@@ -705,11 +719,12 @@ function stepRoute(from: Point, fromSide: Side, to: Point, toSide: Side): Route 
 // A closed arrowhead with its tip on the node's side, pointing in. Drawn as
 // a shape, not an SVG marker: not every image renderer turns markers to
 // follow the line.
-function arrowhead(tip: Point, side: Side, color: string) {
+function arrowhead(tip: Point, side: Side, color: string, size = 14) {
   const out = NORMALS[side]
+  const scale = size / 14
   const across = { x: -out.y, y: out.x }
   const corner = (sign: number) =>
-    `${n(tip.x + out.x * 6 + across.x * 4.25 * sign)},${n(tip.y + out.y * 6 + across.y * 4.25 * sign)}`
+    `${n(tip.x + (out.x * 6 + across.x * 4.25 * sign) * scale)},${n(tip.y + (out.y * 6 + across.y * 4.25 * sign) * scale)}`
   return `<polygon points="${n(tip.x)},${n(tip.y)} ${corner(1)} ${corner(-1)}" fill="${color}" stroke="${color}" stroke-linejoin="round"/>`
 }
 
@@ -717,7 +732,7 @@ const PILL = { fontSize: 11, height: 20, paddingX: 6, gap: 4, icon: 12, emoji: 1
 
 type DrawnEdge = { line: string; label: string; reach: Box[] }
 
-function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette): DrawnEdge | null {
+function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, lane?: number): DrawnEdge | null {
   const source = placed.get(edge.source)
   const target = placed.get(edge.target)
   if (!source || !target) return null
@@ -726,15 +741,18 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette): 
   const { sourceHandle: fromSide, targetHandle: toSide } = sidesOf(edge, source.box, target.box)
   const from = sidePoint(source, fromSide)
   const to = sidePoint(target, toSide)
-  const route = (edge.shape === "step" ? stepRoute : splineRoute)(from, fromSide, to, toSide)
+  const walls = [...placed.values()].filter(({ node }) => node.id !== source.node.id && node.id !== target.node.id && node.kind !== "group").map(({ box }) => box)
+  const auto = edge.shape === "step" && (walls.length || lane) && !edge.points?.length ? orthogonalPoints(from, fromSide, to, toSide, walls, lane) : null
+  const route = edge.points?.length ? polyline([from, ...edge.points, to]) : auto ? polyline(auto)
+    : edge.shape === "straight" ? polyline([from, to]) : (edge.shape === "step" ? stepRoute : splineRoute)(from, fromSide, to, toSide)
 
   // Default edges are graphite, quieter than the nodes they join.
   const color = edge.color === "default" ? palette.graphite : COLORS[edge.color].stroke
-  const dotted = edge.stroke === "dotted" ? ' stroke-dasharray="2 6" stroke-linecap="round"' : ""
+  const dotted = edge.stroke === "dotted" ? ' stroke-dasharray="2 6" stroke-linecap="round"' : edge.stroke === "dashed" ? ' stroke-dasharray="8 5"' : ""
   const line =
     `<path d="${route.path}" fill="none" stroke="${color}" stroke-width="1.5"${dotted}/>` +
-    (edge.direction === "forward" || edge.direction === "both" ? arrowhead(to, toSide, color) : "") +
-    (edge.direction === "reverse" || edge.direction === "both" ? arrowhead(from, fromSide, color) : "")
+    (edge.direction === "forward" || edge.direction === "both" ? arrowhead(to, toSide, color, edge.arrowSize) : "") +
+    (edge.direction === "reverse" || edge.direction === "both" ? arrowhead(from, fromSide, color, edge.arrowSize) : "")
 
   // The label, the code mark and the document mark share the middle of the
   // line, side by side, as they do on the canvas. Inside the label: the icon, the emoji,
@@ -793,7 +811,7 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette): 
 function frame(
   view: Box,
   body: string,
-  { palette, title, caption, host }: { palette: Palette; title: string; caption: string; host: string }
+  { palette, title, caption, host, transparent, grid }: { palette: Palette; title: string; caption: string; host: string; transparent?: boolean; grid?: boolean }
 ) {
   // An image wider than MAX_IMAGE_SIDE is scaled down, not cut off.
   const scale = Math.min(1, MAX_IMAGE_SIDE / view.width, MAX_IMAGE_SIDE / view.height)
@@ -805,7 +823,8 @@ function frame(
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${n(view.width * scale)}" height="${n(view.height * scale)}" viewBox="${n(view.x)} ${n(view.y)} ${n(view.width)} ${n(view.height)}" role="img" aria-label="${label}" font-family="${SANS}">` +
     `<title>${label}</title>` +
-    `<rect x="${n(view.x + 0.5)}" y="${n(view.y + 0.5)}" width="${n(view.width - 1)}" height="${n(view.height - 1)}" rx="12" fill="${palette.paper}" stroke="${palette.rule}"/>` +
+    (transparent ? "" : `<rect x="${n(view.x + 0.5)}" y="${n(view.y + 0.5)}" width="${n(view.width - 1)}" height="${n(view.height - 1)}" rx="12" fill="${palette.paper}" stroke="${palette.rule}"/>`) +
+    (grid ? `<defs><pattern id="canvas-grid" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="${palette.blueline}"/></pattern></defs><rect x="${n(view.x)}" y="${n(view.y)}" width="${n(view.width)}" height="${n(view.height)}" fill="url(#canvas-grid)"/>` : "") +
     body +
     (caption
       ? `<text x="${n(view.x + 20)}" y="${n(bottom)}" font-size="11" fill="${palette.graphite}">${escapeXml(truncate(caption, captionRoom, 11))}</text>`
@@ -822,17 +841,21 @@ export function renderMessageSvg({
   theme,
   host,
   title = message,
+  transparent,
+  grid,
 }: {
   message: string
   theme: SvgTheme
   host: string
   title?: string
+  transparent?: boolean
+  grid?: boolean
 }) {
   const palette = PALETTES[theme]
   const view = { x: 0, y: 0, width: 420, height: 160 }
   const line = truncate(message, view.width - 48, 14)
   const body = `<text x="${view.width / 2}" y="${view.height / 2}" font-size="14" font-weight="500" text-anchor="middle" fill="${palette.graphite}">${escapeXml(line)}</text>`
-  return frame(view, body, { palette, title, caption: "", host })
+  return frame(view, body, { palette, title, caption: "", host, transparent, grid })
 }
 
 export function renderWhiteboardSvg({
@@ -842,9 +865,23 @@ export function renderWhiteboardSvg({
   title,
   host = "subcanvas.app",
   repository = null,
+  layers = [],
+  highlight,
+  revealed,
+  mediaUrls,
+  transparent,
+  grid,
+  emptyMessage = "Empty whiteboard",
 }: {
   nodes: WbNode[]
   edges: WbEdge[]
+  layers?: Layer[]
+  highlight?: string
+  revealed?: Set<string>
+  mediaUrls?: Map<string, string>
+  transparent?: boolean
+  grid?: boolean
+  emptyMessage?: string
   theme: SvgTheme
   title: string
   // Shown in the corner. A self-hosted server passes its own.
@@ -853,14 +890,19 @@ export function renderWhiteboardSvg({
   // its folders links to it, and wears the code mark.
   repository?: ProjectSource | null
 }) {
+  const visible = visibleInLayers(nodes, edges, layers)
+  nodes = visible.nodes
+  edges = visible.edges
   if (!nodes.length)
-    return renderMessageSvg({ message: "Empty whiteboard", theme, host, title: title || "Empty whiteboard" })
+    return renderMessageSvg({ message: emptyMessage, theme, host, title: title || emptyMessage, transparent, grid })
 
   const palette = PALETTES[theme]
   const linked = nodes.slice(0, MAX_OBJECTS).map((node) => ({ ...node, codeUrl: codeLinkOf(node, repository)?.url ?? null }))
   const placed = placeNodes(linked)
   const all = [...placed.values()]
-  const drawn = edges.slice(0, MAX_OBJECTS).flatMap((edge) => drawEdge(edge, placed, palette) ?? [])
+  const shownEdges = edges.filter((edge) => !revealed || (revealed.has(edge.source) && revealed.has(edge.target))).slice(0, MAX_OBJECTS)
+  const lanes = parallelOffsets(shownEdges, (edge) => edge, ({ shape, points }) => shape === "step" && !points?.length)
+  const drawn = shownEdges.flatMap((edge) => drawEdge(edge, placed, palette, lanes.get(edge.id)) ?? [])
 
   // Everything that must be in view: each node with whatever hangs off it
   // (the sheets behind, the mark and the tab above, a caption below), and
@@ -892,11 +934,20 @@ export function renderWhiteboardSvg({
   const groups = all.filter(({ node }) => node.kind === "group").sort((a, b) => a.depth - b.depth)
   const others = all.filter(({ node }) => node.kind !== "group")
   const draw = { plain: plainNode, text: textNode, media: mediaNode, group: groupNode, link: linkNode }
+  const renderNode = (placed: Placed) => {
+    const { node, box } = placed
+    if (revealed && !revealed.has(node.id) && node.kind !== "group") return ""
+    const ink = node.ink
+    const drawing = ink ? `<polyline points="${ink.join(" ")}" transform="translate(${n(box.x)} ${n(box.y)})" fill="none" stroke="${node.color === "default" ? palette.ink : COLORS[node.color].stroke}" stroke-width="${n(node.penWidth ?? 3)}" stroke-linecap="round" stroke-linejoin="round"/>`
+      : node.kind === "media" ? mediaNode(placed, palette, mediaUrls) : draw[node.kind](placed, palette)
+    const changed = node.rotation ? `<g transform="rotate(${n(node.rotation)} ${n(box.x + box.width / 2)} ${n(box.y + box.height / 2)})">${drawing}</g>` : drawing
+    return highlight && node.id !== highlight ? `<g opacity=".24">${changed}</g>` : changed
+  }
   const body =
     groups.map((group) => groupNode(group, palette)).join("") +
     drawn.map((edge) => edge.line).join("") +
-    others.map((other) => draw[other.node.kind](other, palette)).join("") +
+    others.map(renderNode).join("") +
     drawn.map((edge) => edge.label).join("")
 
-  return frame(view, body, { palette, title: title || "Whiteboard", caption: title, host })
+  return frame(view, body, { palette, title: title || "Whiteboard", caption: title, host, transparent, grid })
 }

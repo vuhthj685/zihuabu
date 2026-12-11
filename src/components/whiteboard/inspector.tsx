@@ -16,7 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { ProjectSource } from "@/lib/github/source"
 import { codeLinkOf, codeUrlFromInput, describeCodeUrl, type CodeLink } from "@/lib/whiteboard/code-link"
 import type { WhiteboardContext } from "@/lib/whiteboard/description-document"
-import { mediaHref } from "@/lib/whiteboard/media"
+import { attachmentFormat, mediaHref } from "@/lib/whiteboard/media"
 import { useMediaUrl } from "@/lib/whiteboard/media-urls"
 import {
   COLOR_KEYS,
@@ -264,6 +264,7 @@ function NodeStyle({
   link: CodeLink | null
   onChange: (patch: Partial<Omit<WbNode, "id">>) => void
 }) {
+  const t = useTranslations()
   // A box still at the size its shape came in takes the new shape's size.
   const changeShape = (shape: NodeShape) => onChange(reshape(node, shape))
   return (
@@ -281,6 +282,34 @@ function NodeStyle({
           onChange={(codeUrl) => onChange({ codeUrl })}
         />
       )}
+      {(node.kind === "plain" || node.kind === "text") && !node.ink && !node.id.startsWith("pin:") && <>
+        <label className="flex items-center justify-between gap-2 text-xs">{t("Font size")}
+          <input type="number" min={8} max={64} value={node.fontSize ?? (node.kind === "text" ? 18 : 13)}
+            className="w-20 rounded border border-rule bg-sheet px-2 py-1"
+            onChange={(event) => { if (event.target.valueAsNumber >= 8 && event.target.valueAsNumber <= 64) onChange({ fontSize: event.target.valueAsNumber }) }} />
+        </label>
+        <Choice label={t("Text alignment")} value={node.textAlign ?? (node.kind === "plain" ? "center" : "left")}
+          options={[{ value: "left", label: t("Left") }, { value: "center", label: t("Center") }, { value: "right", label: t("Right") }]}
+          onChange={(textAlign) => onChange({ textAlign })} />
+        <Choice label={t("Text style")} value={node.textStyle ?? "normal"}
+          options={[{ value: "normal", label: t("Default") }, { value: "bold", label: t("Bold") }, { value: "italic", label: t("Italic") }]}
+          onChange={(textStyle) => onChange({ textStyle })} />
+      </>}
+      {node.kind === "media" && node.mediaType === "image" && !(node.mediaPath && attachmentFormat(node.mediaPath)) && <>
+        <label className="flex items-center justify-between gap-2 text-xs">{t("Rotation (degrees)")}
+          <input type="number" min={-359} max={359} step={1} value={node.rotation ?? 0} className="w-20 rounded border border-rule bg-sheet px-2 py-1"
+            onChange={(event) => { if (Number.isFinite(event.target.valueAsNumber)) onChange({ rotation: event.target.valueAsNumber % 360 }) }} />
+        </label>
+        <label className="flex items-center justify-between gap-2 text-xs">{t("Keep image proportions")}
+          <input type="checkbox" checked={!node.freeResize} onChange={(event) => onChange({ freeResize: !event.target.checked })} />
+        </label>
+        <label className="flex items-center justify-between gap-2 text-xs">{t("Use a compressed preview")}
+          <input type="checkbox" checked={Boolean(node.compactPreview)} onChange={(event) => onChange({ compactPreview: event.target.checked })} />
+        </label>
+      </>}
+      <label className="flex items-center justify-between gap-2 text-xs">{t("Skip in presentation")}
+        <input type="checkbox" checked={Boolean(node.skipInPresentation)} onChange={(event) => onChange({ skipInPresentation: event.target.checked })} />
+      </label>
       {node.kind === "plain" && <ShapeField value={node.shape} onChange={changeShape} />}
       {node.kind !== "media" && node.kind !== "link" && (
         <ColorField value={node.color} onChange={(color) => onChange({ color })} />
@@ -312,6 +341,7 @@ function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial
           label={translate("Line")}
           value={edge.shape}
           options={[
+            { value: "straight", label: translate("Straight") },
             { value: "spline", label: translate("Curved") },
             { value: "step", label: translate("Angled") },
           ]}
@@ -322,6 +352,7 @@ function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial
           value={edge.stroke}
           options={[
             { value: "solid", label: translate("Solid") },
+            { value: "dashed", label: translate("Dashed") },
             { value: "dotted", label: translate("Dotted") },
           ]}
           onChange={(stroke) => onChange({ stroke })}
@@ -338,6 +369,16 @@ function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial
         ]}
         onChange={(direction) => onChange({ direction })}
       />
+      <label className="flex items-center justify-between gap-2 text-xs">{translate("Arrow size")}
+        <select value={edge.arrowSize ?? 14} onChange={(event) => onChange({ arrowSize: Number(event.target.value) })} className="rounded border border-rule bg-sheet px-2 py-1">
+          <option value={10}>{translate("Small")}</option><option value={14}>{translate("Medium")}</option><option value={20}>{translate("Large")}</option>
+        </select>
+      </label>
+      <div className="flex flex-wrap gap-1">
+        <Button variant="outline" size="sm" disabled={!edge.points?.length && !edge.fixedSides}
+          onClick={() => onChange({ points: [], fixedSides: false })}>{translate("Reset routing")}</Button>
+        <Button variant="outline" size="sm" onClick={() => onChange({ fixedSides: !edge.fixedSides })}>{translate(edge.fixedSides ? "Use automatic endpoints" : "Fix endpoints")}</Button>
+      </div>
       <ColorField value={edge.color} onChange={(color) => onChange({ color })} />
       <IconField value={edge.icon} onChange={(icon) => onChange({ icon })} />
       <EmojiField value={edge.emoji} onChange={(emoji) => onChange({ emoji })} />
@@ -487,10 +528,11 @@ function MediaFields({
   const translate = useTranslations()
   const localFile = useMediaUrl(browserEdition ? node.mediaPath : null)
   const fileHref = browserEdition ? localFile.url : node.mediaPath && mediaHref(node.mediaPath)
+  const attachment = node.mediaPath && attachmentFormat(node.mediaPath)
 
   return (
     <>
-      {editable ? (
+      {editable && !attachment ? (
         <>
           <Field
             label={translate("Alt text")}
@@ -523,11 +565,12 @@ function MediaFields({
           )}
           {fileHref && <a
             href={fileHref}
-            target="_blank"
+            target={attachment ? undefined : "_blank"}
+            download={attachment ? node.title || undefined : undefined}
             rel="noreferrer"
             className="ml-auto inline-flex items-center gap-1 text-cobalt underline-offset-2 hover:underline"
           >
-            {translate("Open the file") + " "}<ExternalLink aria-hidden className="size-3" />
+            {translate(attachment ? "Download" : "Open the file") + " "}<ExternalLink aria-hidden className="size-3" />
           </a>}
         </div>
       )}

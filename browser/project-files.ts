@@ -3,7 +3,8 @@ import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlFragment, XmlText
 import { layoutExport } from "@/lib/export/layout"
 import type { ExportedMedia } from "@/lib/export/markdown"
 import { MAX_PORTABLE_STATE, portableState, type PortableRows } from "@/lib/export/portable"
-import { readWhiteboard, whiteboardSvg } from "@/lib/export/whiteboard"
+import { readWhiteboard } from "@/lib/export/whiteboard"
+import { renderWhiteboardSvg } from "@/lib/whiteboard/render-svg"
 import { buildProjectZip, type ExportSource } from "@/lib/export/zip"
 import { openPortableProject, restoreDocumentState } from "@/lib/import/portable-project"
 import type { Locale } from "@/lib/i18n/locale"
@@ -38,13 +39,17 @@ function textForExport(doc: Doc, title: string, origin: string) {
   return { markdown: [`# ${title}`, ...lines].join("\n\n"), media: [...media.values()], links: {} }
 }
 
-export async function downloadProject(project: BrowserProject, locale: Locale) {
+export async function projectZip(project: BrowserProject, locale: Locale) {
   const origin = location.origin
   const liveFolders = new Map(project.folders.map((folder) => [folder.id, folder]))
   const portable: PortableRows = {
     icon: project.icon,
     folders: project.folders.filter((folder) => {
-      for (let item: typeof folder | undefined = folder; item; item = liveFolders.get(item.parent_folder_id ?? "")) if (item.deleted) return false
+      const seen = new Set<string>()
+      for (let item: typeof folder | undefined = folder; item; item = liveFolders.get(item.parent_folder_id ?? "")) {
+        if (item.deleted || seen.has(item.id)) return false
+        seen.add(item.id)
+      }
       return true
     }),
     documents: visibleDocuments(project),
@@ -65,7 +70,9 @@ export async function downloadProject(project: BrowserProject, locale: Locale) {
           else {
             const contents = readWhiteboard(doc)
             const media = contents.nodes.flatMap((node) => node.mediaPath ? [{ name: node.title || node.alt, path: node.mediaPath, url: `${origin}${mediaHref(node.mediaPath)}` }] : [])
-            yield { ...contents, id, title, type: "whiteboard", state, svg: whiteboardSvg(contents, title, location.host), media, links: {} }
+            const svg = renderWhiteboardSvg({ ...contents, title, theme: "light", host: location.host,
+              emptyMessage: locale === "zh-CN" ? "空白画布" : "Empty whiteboard" })
+            yield { ...contents, id, title, type: "whiteboard", state, svg, media, links: {} }
           }
         } finally { doc.destroy() }
       }
@@ -75,15 +82,24 @@ export async function downloadProject(project: BrowserProject, locale: Locale) {
   }
   const zip = await buildProjectZip({ source, origin, browser: { locale, url: location.href.split("#")[0] } })
   if (!zip.restorable) throw new Error("The project ZIP could not be completed. Check whether all attachments are available.")
-  const url = URL.createObjectURL(zip.blob)
+  return zip
+}
+
+export function downloadFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   link.href = url
-  link.download = zip.fileName
+  link.download = name
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
-export async function restoreProject(file: File) {
+export async function downloadProject(project: BrowserProject, locale: Locale) {
+  const zip = await projectZip(project, locale)
+  downloadFile(zip.blob, zip.fileName)
+}
+
+export async function restoreProject(file: Blob, name?: string) {
   const archive = await openPortableProject(file)
   const id = crypto.randomUUID()
   const folderIds = new Map(archive.folders.map((row) => [row.id, crypto.randomUUID()]))
@@ -98,7 +114,7 @@ export async function restoreProject(file: File) {
     filePaths.set(item.path, path)
   }
   const project: BrowserProject = {
-    id, name: archive.name, icon: readItemIcon(archive.icon),
+    id, name: name ?? archive.name, icon: readItemIcon(archive.icon),
     folders: archive.folders.map((row) => ({ ...row, id: folderIds.get(row.id)!, parent_folder_id: row.parent_folder_id ? folderIds.get(row.parent_folder_id)! : null, deleted: false })),
     documents: archive.documents.map((row) => ({
       ...row, id: documentIds.get(row.id)!, icon: readItemIcon(row.icon),

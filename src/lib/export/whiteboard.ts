@@ -2,6 +2,7 @@ import type * as Y from "yjs"
 
 import type { ProjectSource } from "@/lib/github/source"
 import { codeLinkOf } from "@/lib/whiteboard/code-link"
+import { readLayers, type Layer } from "@/lib/whiteboard/layers"
 import { renderWhiteboardSvg } from "@/lib/whiteboard/render-svg"
 import { edgesMap, nodesMap, readEdge, readNode, type WbEdge, type WbNode } from "@/lib/whiteboard/schema"
 
@@ -10,7 +11,7 @@ import { edgesMap, nodesMap, readEdge, readNode, type WbEdge, type WbNode } from
 // program or a later import to read. Pure, so the server that reads the
 // whiteboard and the browser that knows where each file went share it.
 
-export type WhiteboardContents = { nodes: WbNode[]; edges: WbEdge[] }
+export type WhiteboardContents = { nodes: WbNode[]; edges: WbEdge[]; layers?: Layer[] }
 
 export function readWhiteboard(doc: Y.Doc): WhiteboardContents {
   const nodes = [...nodesMap(doc).entries()].map(([id, map]) => readNode(id, map))
@@ -19,7 +20,8 @@ export function readWhiteboard(doc: Y.Doc): WhiteboardContents {
   const edges = [...edgesMap(doc).entries()]
     .map(([id, map]) => readEdge(id, map))
     .filter((edge) => known.has(edge.source) && known.has(edge.target))
-  return { nodes, edges }
+  const layers = readLayers(doc)
+  return { nodes, edges, ...(layers.length ? { layers } : {}) }
 }
 
 export function whiteboardSvg(
@@ -73,6 +75,7 @@ export function whiteboardFile({
     title,
     // Every field of every object, defaults included, so that nothing on
     // the canvas depends on knowing what the defaults were.
+    ...(contents.layers?.length ? { layers: contents.layers } : {}),
     nodes: contents.nodes.map((node) => ({
       id: node.id,
       kind: node.kind,
@@ -83,6 +86,10 @@ export function whiteboardFile({
       width: node.width,
       height: node.height,
       group: node.parentId,
+      ...(node.layer ? { layer: node.layer } : {}),
+      ...(node.expanded ? { expanded: true } : {}),
+      ...(node.ink ? { ink: node.ink, pen_width: node.penWidth } : {}),
+      ...(node.rotation ? { rotation: node.rotation } : {}),
       color: node.color,
       shape: node.shape,
       icon: node.icon,
@@ -111,6 +118,9 @@ export function whiteboardFile({
       direction: edge.direction,
       shape: edge.shape,
       stroke: edge.stroke,
+      ...(edge.layer ? { layer: edge.layer } : {}),
+      ...(edge.points?.length ? { points: edge.points } : {}),
+      ...(edge.arrowSize ? { arrow_size: edge.arrowSize } : {}),
       color: edge.color,
       icon: edge.icon,
       emoji: edge.emoji,

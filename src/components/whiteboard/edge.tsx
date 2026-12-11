@@ -6,18 +6,27 @@ import {
   EdgeLabelRenderer,
   getBezierPath,
   getSmoothStepPath,
+  getStraightPath,
+  useReactFlow,
+  useStore,
   type EdgeProps,
 } from "@xyflow/react"
 
+import { useState } from "react"
+
+import { orthogonalPoints, polyline } from "@/lib/whiteboard/edge-path"
+import type { FlowNode } from "@/lib/whiteboard/use-whiteboard"
 import { iconLabel, iconNode } from "@/lib/whiteboard/icons"
 import { COLORS } from "@/lib/whiteboard/schema"
 import type { FlowEdge } from "@/lib/whiteboard/use-whiteboard"
 import { cn } from "@/lib/utils"
 
+import { useWhiteboardActions } from "./actions-context"
 import { WhiteboardIcon } from "./icon"
 import { CodeMark, DocumentMark } from "./nodes"
 
 export function WhiteboardEdge({
+  id, source, target,
   sourceX,
   sourceY,
   targetX,
@@ -30,17 +39,79 @@ export function WhiteboardEdge({
   data,
 }: EdgeProps<FlowEdge>) {
   const translate = useTranslations()
+  const { patchEdge } = useWhiteboardActions()
+  const flow = useReactFlow<FlowNode, FlowEdge>()
+  const [draft, setDraft] = useState<{ x: number; y: number }[] | null>(null)
 
   const wb = data?.wb
   const hasIcon = Boolean(wb && iconNode(wb.icon))
   // An icon or an emoji is a label too: the pill shows with no words in it.
   const labelled = Boolean(wb && (wb.label || hasIcon || wb.emoji))
   const geometry = { sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition }
-  const [path, labelX, labelY] =
-    wb?.shape === "step"
-      ? // Radius 0 gives true 90 degree corners.
-        getSmoothStepPath({ ...geometry, borderRadius: 0 })
-      : getBezierPath(geometry)
+  const obstacles = useStore((state) => wb?.shape === "step" && !wb.points?.length ? state.nodes as FlowNode[] : null)
+  const from = { x: sourceX, y: sourceY }, to = { x: targetX, y: targetY }
+  const route = draft ?? wb?.points
+  const walls = obstacles?.flatMap((node) => {
+    if (node.id === source || node.id === target || node.data.wb.kind === "group" || node.hidden || node.data.wb.ink) return []
+    const internal = flow.getInternalNode(node.id)
+    return internal ? [{ ...internal.internals.positionAbsolute,
+      width: internal.measured.width ?? 160, height: internal.measured.height ?? 64 }] : []
+  })
+  const auto = wb?.shape === "step" && !wb.points?.length && walls
+    ? orthogonalPoints(from, sourcePosition, to, targetPosition, walls, data?.lane) : null
+  const line = route?.length ? polyline([from, ...route, to]) : auto ? polyline(auto) : null
+  const [path, labelX, labelY] = line ? [line.path, line.label.x, line.label.y]
+    : wb?.shape === "straight" ? getStraightPath(geometry)
+    : wb?.shape === "step" ? getSmoothStepPath({ ...geometry, borderRadius: 0 }) : getBezierPath(geometry)
+
+  function dragRoute(
+    event: React.PointerEvent<HTMLButtonElement>,
+    edit: (at: { x: number; y: number }) => { x: number; y: number }[],
+  ) {
+    event.stopPropagation()
+    const control = event.currentTarget
+    const capture = event.pointerId
+    control.setPointerCapture(capture)
+    const start = { x: event.clientX, y: event.clientY }
+    let points: { x: number; y: number }[] | null = null
+    function move(pointer: PointerEvent) {
+      if (pointer.pointerId !== capture) return
+      if (!points && Math.hypot(pointer.clientX - start.x, pointer.clientY - start.y) < 3) return
+      points = edit(flow.screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY }, { snapToGrid: false }))
+      setDraft(points)
+    }
+    function finish(pointer: PointerEvent) {
+      if (pointer.pointerId !== capture) return
+      control.removeEventListener("pointermove", move)
+      control.removeEventListener("pointerup", finish)
+      control.removeEventListener("pointercancel", finish)
+      setDraft(null)
+      if (points && pointer.type !== "pointercancel") patchEdge?.(id, { points })
+    }
+    control.addEventListener("pointermove", move)
+    control.addEventListener("pointerup", finish)
+    control.addEventListener("pointercancel", finish)
+  }
+
+  function movePoint(event: React.PointerEvent<HTMLButtonElement>, index: number, insert: boolean) {
+    dragRoute(event, (at) => {
+      const points = [...stored]
+      points.splice(index, insert ? 0 : 1, at)
+      return points
+    })
+  }
+
+  const stored = wb?.points ?? []
+  const chain = stored.length ? [from, ...stored, to] : selected && wb?.shape === "step" ? auto ?? [from, to] : [from, to]
+  const segments = chain.slice(1).map((point, index) => {
+    const previous = chain[index]
+    const axis: "x" | "y" | null = previous.x === point.x ? "x" : previous.y === point.y ? "y" : null
+    const handle = chain.length > 2
+      ? { x: (previous.x + point.x) / 2, y: (previous.y + point.y) / 2 } : { x: labelX, y: labelY }
+    const shift: "x" | "y" | null = wb?.shape === "step" && axis && index > 0 && index < chain.length - 2 &&
+      Math.hypot(point.x - previous.x, point.y - previous.y) >= 14 ? axis : null
+    return { ...handle, index, shift }
+  })
 
   return (
     <>
@@ -56,10 +127,37 @@ export function WhiteboardEdge({
               ? "var(--graphite)"
               : COLORS[wb.color].stroke,
           strokeWidth: selected ? 2.25 : 1.5,
-          strokeDasharray: wb?.stroke === "dotted" ? "2 6" : undefined,
+          strokeDasharray: wb?.stroke === "dotted" ? "2 6" : wb?.stroke === "dashed" ? "8 5" : undefined,
           strokeLinecap: wb?.stroke === "dotted" ? "round" : undefined,
         }}
       />
+      {selected && patchEdge && (
+        <EdgeLabelRenderer>
+          {stored.map((point, index) => (
+            <button key={index} type="button" aria-label={translate("Move turning point")}
+              className="nodrag nopan pointer-events-auto absolute size-2.5 rounded-sm bg-cobalt ring-1 ring-sheet"
+              style={{ left: point.x, top: point.y, transform: "translate(-50%,-50%)", zIndex: 9 }}
+              onPointerDown={(event) => movePoint(event, index, false)}
+              onDoubleClick={() => patchEdge(id, { points: stored.filter((_, i) => i !== index) })} />
+          ))}
+          {stored.length < 64 && segments.map((point) => (
+            <button key={point.index} type="button" aria-label={translate(point.shift ? "Move line segment" : "Drag to add a turning point")}
+              className="nodrag nopan pointer-events-auto absolute size-2 rounded-full border border-cobalt bg-sheet"
+              style={{ left: point.x, top: point.y + (labelled && !stored.length ? 13 : 0), transform: "translate(-50%,-50%)", zIndex: 8 }}
+              onPointerDown={(event) => {
+                const { shift, index } = point
+                if (shift) dragRoute(event, (at) => chain.slice(1, -1).map((joint, jointIndex) =>
+                  jointIndex === index - 1 || jointIndex === index ? { ...joint, [shift]: at[shift] } : joint))
+                else if (!stored.length && chain.length > 2) dragRoute(event, (at) => {
+                  const points = chain.slice(1, -1)
+                  points.splice(index, 0, at)
+                  return points
+                })
+                else movePoint(event, index, true)
+              }} />
+          ))}
+        </EdgeLabelRenderer>
+      )}
       {wb && (labelled || wb.codeUrl || wb.docId) && (
         <EdgeLabelRenderer>
           <div

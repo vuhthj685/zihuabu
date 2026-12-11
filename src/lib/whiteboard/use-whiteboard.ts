@@ -18,8 +18,13 @@ import type { Translator } from "@/lib/i18n/messages"
 
 import type { Arrangement } from "./arrange"
 import type { Box } from "./keyboard-drawing"
+import { attachmentFormat } from "./media"
 import { edgeSides } from "./sides"
+import { baseLayer, readLayers, type Layer } from "./layers"
+import type { BoundaryPort } from "./nested"
+import type { NestedPreview } from "@/components/whiteboard/nested-canvas"
 import {
+  canvasOptions,
   COLORS,
   DEFAULT_SIZE,
   edgesMap,
@@ -39,8 +44,8 @@ import {
 // arrived, so nobody else ever sees a picture that is not there yet, and a
 // failed upload leaves nothing behind to undo.
 export type Upload = { progress: number; preview: string | null }
-export type FlowNode = Node<{ wb: WbNode; upload?: Upload }>
-export type FlowEdge = Edge<{ wb: WbEdge }>
+export type FlowNode = Node<{ wb: WbNode; upload?: Upload; nested?: NestedPreview; port?: BoundaryPort }>
+export type FlowEdge = Edge<{ wb: WbEdge; lane?: number }>
 
 const DRAG_WRITE_INTERVAL_MS = 40
 
@@ -76,7 +81,7 @@ function parentsFirst(nodes: WbNode[]) {
 
 // What a node is called, in the panel and to a screen reader.
 export function nodeLabel(wb: WbNode) {
-  if (wb.kind === "media") return wb.mediaType === "video" ? "Video" : "Picture"
+  if (wb.kind === "media") return wb.mediaPath && attachmentFormat(wb.mediaPath) ? "File" : wb.mediaType === "video" ? "Video" : "Picture"
   if (wb.kind === "link") return "Link"
   return wb.kind === "plain" ? "Box" : wb.kind === "text" ? "Text" : "Group"
 }
@@ -88,7 +93,8 @@ function toFlowNode(wb: WbNode, depth: number, existing: FlowNode | undefined, k
     ...existing,
     id: wb.id,
     // Prefixed so React Flow's built-in styles for "group" do not apply.
-    type: `wb-${wb.kind}`,
+    type: wb.ink ? "wb-ink" : `wb-${wb.kind}`,
+    ...(wb.ink ? { connectable: false } : {}),
     position: { x: wb.x, y: wb.y },
     parentId,
     width: wb.width ?? undefined,
@@ -116,7 +122,7 @@ function toFlowEdge(
 ): FlowEdge {
   // Default edges are graphite, quieter than the nodes they join.
   const stroke = wb.color === "default" ? "var(--graphite)" : COLORS[wb.color].stroke
-  const marker = { type: MarkerType.ArrowClosed, color: stroke, width: 14, height: 14 }
+  const marker = { type: MarkerType.ArrowClosed, color: stroke, width: wb.arrowSize ?? 14, height: wb.arrowSize ?? 14 }
   return {
     ...existing,
     id: wb.id,
@@ -146,6 +152,17 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   const translate = useTranslations()
   const yNodes = useMemo(() => nodesMap(doc), [doc])
   const yEdges = useMemo(() => edgesMap(doc), [doc])
+  const options = useMemo(() => canvasOptions(doc), [doc])
+  const [layers, setLayers] = useState(() => readLayers(doc))
+  const [activeLayer, setActiveLayer] = useState<string | null>(null)
+  const layer = activeLayer === baseLayer || layers.some((row) => row.id === activeLayer && !row.hidden)
+    ? activeLayer ?? baseLayer : layers.filter((row) => !row.hidden).at(-1)?.id ?? baseLayer
+  useEffect(() => {
+    const refresh = () => setLayers(readLayers(doc))
+    refresh()
+    options.observe(refresh)
+    return () => options.unobserve(refresh)
+  }, [doc, options])
   const objectsListener = useRef(onObjects)
   useEffect(() => {
     objectsListener.current = onObjects
@@ -159,7 +176,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   // React may run cleanup and setup again on the same memoized value.
   const undoManager = useRef<Y.UndoManager | null>(null)
   useEffect(() => {
-    const manager = new Y.UndoManager([yNodes, yEdges], {
+    const manager = new Y.UndoManager([yNodes, yEdges, options], {
       trackedOrigins: new Set([LOCAL_ORIGIN]),
     })
     undoManager.current = manager
@@ -167,7 +184,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
       manager.destroy()
       undoManager.current = null
     }
-  }, [yNodes, yEdges])
+  }, [yNodes, yEdges, options])
 
   useEffect(() => {
     const syncNodes = () =>
@@ -316,41 +333,47 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   )
 
   const onConnect = useCallback(
-    (connection: Connection) => {
+    (connection: Connection, ports: { id: string; x: number; y: number; title: string }[] = [], shape: WbEdge["shape"] = "spline", pin?: { id: string; x: number; y: number }) => {
       if (connection.source === connection.target) return
-      transact(() =>
+      transactAsOneStep(() => {
+        for (const { id, ...fields } of ports) if (!yNodes.has(id))
+          yNodes.set(id, toYMap({ ...fields, kind: "plain", width: 124, height: 26, color: "blue" }))
+        if (pin) yNodes.set(pin.id, toYMap({ kind: "plain", shape: "ellipse", title: "", ...pin, width: 16, height: 16, color: "blue", layer: layer === baseLayer ? null : layer }))
         yEdges.set(
           crypto.randomUUID(),
           toYMap({
             source: connection.source,
             target: connection.target,
+            layer: layer === baseLayer ? null : layer,
             sourceHandle: connection.sourceHandle,
             targetHandle: connection.targetHandle,
-            shape: "spline",
+            shape,
             stroke: "solid",
             direction: "forward",
             color: "default",
           })
         )
-      )
+      })
     },
-    [transact, yEdges]
+    [layer, transactAsOneStep, yEdges, yNodes]
   )
 
   const addNode = useCallback(
-    (kind: NodeKind, center: { x: number; y: number }) => {
+    (kind: NodeKind, center: { x: number; y: number }, options?: { width?: number; height?: number; title?: string; fontSize?: number }) => {
       const id = crypto.randomUUID()
-      const size = DEFAULT_SIZE[kind]
+      const size = { ...DEFAULT_SIZE[kind], ...(options?.width && { width: options.width }), ...(options?.height && { height: options.height }) }
       transact(() =>
         yNodes.set(
           id,
           toYMap({
             kind,
+            layer: layer === baseLayer ? null : layer,
             x: center.x - (size.width ?? 0) / 2,
             y: center.y - (size.height ?? 40) / 2,
             width: size.width,
             height: size.height,
-            title: kind === "group" ? "Group" : kind === "text" ? "Heading" : "Box",
+            title: options?.title || (kind === "group" ? "Group" : kind === "text" ? "Heading" : "Box"),
+            ...(options?.fontSize && { fontSize: options.fontSize }),
             description: "",
             color: "default",
           })
@@ -358,7 +381,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
       )
       return id
     },
-    [transact, yNodes]
+    [layer, transact, yNodes]
   )
 
   // A box drawn from the keyboard (lib/whiteboard/keyboard-drawing.ts): one
@@ -424,9 +447,9 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   const updateNode = useCallback(
     (id: string, patch: Partial<Omit<WbNode, "id">>) => {
       const map = yNodes.get(id)
-      if (map) transact(() => patchYMap(map, patch))
+      if (map) (Object.hasOwn(patch, "expanded") ? transactAsOneStep : transact)(() => patchYMap(map, patch))
     },
-    [transact, yNodes]
+    [transact, transactAsOneStep, yNodes]
   )
 
   // Several nodes changed as one step: one transaction, so one undo.
@@ -566,9 +589,59 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
     [transactAsOneStep, yNodes, yEdges]
   )
 
+  const updateLayers = (next: Layer[]) => transactAsOneStep(() => options.set("layers", next))
+  const moveToLayer = (nodeIds: string[], edgeIds: string[], layerId: string) => transactAsOneStep(() => {
+    const patch = { layer: layerId === baseLayer ? null : layerId }
+    for (const id of nodeIds) {
+      const node = yNodes.get(id)
+      if (node) patchYMap(node, patch)
+    }
+    for (const id of edgeIds) {
+      const edge = yEdges.get(id)
+      if (edge) patchYMap(edge, patch)
+    }
+  })
+  const removeLayer = (id: string, destination: string | null) => followObjects(() => transactAsOneStep(() => {
+    const affected = new Set([...yNodes].filter(([, node]) => node.get("layer") === id).map(([key]) => key))
+    if (destination === null) {
+      // Deleting a layer also removes any edges attached to its nodes.
+      for (const [key, edge] of yEdges)
+        if (edge.get("layer") === id || affected.has(String(edge.get("source"))) || affected.has(String(edge.get("target")))) yEdges.delete(key)
+      for (const [key, node] of yNodes)
+        if (affected.has(String(node.get("parentId"))) && !affected.has(key)) {
+          const parent = yNodes.get(String(node.get("parentId")))
+          patchYMap(node, { parentId: parent?.get("parentId") ?? null,
+            x: Number(node.get("x") ?? 0) + Number(parent?.get("x") ?? 0),
+            y: Number(node.get("y") ?? 0) + Number(parent?.get("y") ?? 0) })
+        }
+      for (const key of affected) yNodes.delete(key)
+    } else {
+      const patch = { layer: destination === baseLayer ? null : destination }
+      for (const key of affected) patchYMap(yNodes.get(key)!, patch)
+      for (const edge of yEdges.values()) if (edge.get("layer") === id) patchYMap(edge, patch)
+    }
+    options.set("layers", layers.filter((row) => row.id !== id))
+  }))
+  const addInk = (points: { x: number; y: number }[], color: WbNode["color"], penWidth: number) => {
+    const x = Math.min(...points.map((point) => point.x)) - penWidth
+    const y = Math.min(...points.map((point) => point.y)) - penWidth
+    const width = Math.max(...points.map((point) => point.x)) - x + penWidth
+    const height = Math.max(...points.map((point) => point.y)) - y + penWidth
+    const ink = points.flatMap((point) => [point.x - x, point.y - y])
+    transactAsOneStep(() => yNodes.set(crypto.randomUUID(), toYMap({
+      kind: "plain", x, y, width, height, ink, penWidth, color, layer: layer === baseLayer ? null : layer,
+    })))
+  }
+  const reconnect = (edgeId: string, connection: Connection) => {
+    const edge = yEdges.get(edgeId)
+    if (!edge) return
+    transactAsOneStep(() => patchYMap(edge, { ...connection, fixedSides: true }))
+  }
+
   return {
     nodes,
     edges,
+    layers, layer, setActiveLayer, updateLayers, moveToLayer, removeLayer, addInk, reconnect,
     setNodes,
     setEdges,
     onNodesChange,

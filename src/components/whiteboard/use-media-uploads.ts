@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 
 import { useShowRefusal } from "@/components/limit-refusal"
+import { browserEdition } from "@/lib/edition"
 import { useLocale, useTranslations } from "@/lib/i18n/client"
-import { classifyMedia, fitMedia, isFreePlanStorageLimit, layoutMedia, mediaPath, type MediaHome } from "@/lib/whiteboard/media"
+import { ATTACHMENT_MAX_BYTES, attachmentFormat, classifyMedia, fitMedia, isFreePlanStorageLimit, layoutMedia, mediaPath, type MediaHome } from "@/lib/whiteboard/media"
 import { measureImage, measureVideo, uploadMedia } from "@/lib/whiteboard/media-upload"
 import { rememberLocalMedia } from "@/lib/whiteboard/media-urls"
 import { newMediaNode, type WbNode } from "@/lib/whiteboard/schema"
@@ -54,6 +55,12 @@ export function useMediaUploads({
 
       const measured = await Promise.all(
         files.map(async (file) => {
+          const attachment = browserEdition && attachmentFormat(file.name)
+          if (attachment) {
+            if (file.size > ATTACHMENT_MAX_BYTES) return { file, error: translate("This attachment is larger than 10 MB.") }
+            return { file: new File([file], file.name, { type: attachment.type }), format: { mediaType: "image" as const, extension: attachment.extension },
+              natural: { width: 200, height: 68 }, preview: null, attachment: true }
+          }
           const format = classifyMedia(file, translate)
           if ("error" in format) return { file, error: format.error }
           const objectUrl = URL.createObjectURL(file)
@@ -87,6 +94,11 @@ export function useMediaUploads({
           mediaWidth: item.natural.width,
           mediaHeight: item.natural.height,
         })
+        if (item.attachment) {
+          node.title = item.file.name.slice(0, 200)
+          node.mediaWidth = null
+          node.mediaHeight = null
+        }
         showUpload(node, { progress: 0, preview: item.preview })
         return { ...item, node, path }
       })

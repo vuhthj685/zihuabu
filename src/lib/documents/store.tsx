@@ -6,6 +6,8 @@ import { renameItem, setDocumentIcon, type ProjectRef } from "@/app/[org]/[proje
 import { limitMessage } from "@/lib/billing/limit"
 import { reconcileLinks, type LinkedObject } from "@/lib/document-links"
 import { readDocumentSource } from "@/lib/github/source"
+import type { WhiteboardContents } from "@/lib/export/whiteboard"
+import type { BoardParent } from "@/lib/whiteboard/nested"
 import type { ItemIcon } from "@/lib/item-icon"
 import { readItemIcon } from "@/lib/item-icon"
 import { createClient } from "@/lib/supabase/client"
@@ -43,6 +45,10 @@ export type DocumentStore = {
   // nobody; a page is refreshed instead.
   subscribe?: (listener: () => void) => () => void
   listDocuments?: () => { id: string; title: string; type: DocumentType }[]
+  readWhiteboard?: (id: string, withImages?: boolean) => Promise<(WhiteboardContents & { mediaUrls?: Map<string, string> }) | null>
+  parentsOf?: (id: string) => BoardParent[]
+  copyBranches?: (boardId: string, objectIds: Map<string, string>) => Promise<Map<string, string>>
+  renameChild?: (parentId: string, nodeId: string, previous: string, title: string) => Promise<void>
   createDescription(context: WhiteboardContext, objectId: string, title: string): Promise<Created>
   createChildWhiteboard(context: WhiteboardContext, objectId: string, title: string): Promise<Created>
   // A page or whiteboard whose home is a page (R1.6).
