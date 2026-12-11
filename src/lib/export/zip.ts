@@ -1,6 +1,9 @@
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from "fflate"
+import { fromBase64 } from "@/lib/sync/encoding"
+import { MAX_ZIP_ENTRIES } from "@/lib/import/limits"
 
-import { mediaTypeOf } from "@/lib/whiteboard/media"
+import { attachmentFormat, mediaTypeOf } from "@/lib/whiteboard/media"
+import { MAX_PORTABLE_MANIFEST, MAX_PORTABLE_STATE, PORTABLE_MANIFEST, portableManifest, portableState, type PortableManifest } from "./portable"
 
 import {
   claimName,
@@ -38,7 +41,7 @@ export type ExportSource = {
 }
 
 export type ExportProgress = { documents: number; totalDocuments: number; files: number; totalFiles: number }
-export type ExportedZip = { blob: Blob; fileName: string; documents: number; files: number; leftOut: LeftOut[] }
+export type ExportedZip = { blob: Blob; fileName: string; documents: number; files: number; leftOut: LeftOut[]; restorable: boolean }
 
 // Documents asked for at once (the server takes up to 50).
 const BATCH = 20
@@ -147,8 +150,8 @@ function takenNames(layout: ExportLayout) {
 // A picture's file name: what it is called in the document, else what it is.
 function mediaName(media: ExportedMedia) {
   const extension = media.path.slice(media.path.lastIndexOf("."))
-  const fallback = mediaTypeOf(media.path) === "video" ? "video" : "picture"
-  return { stem: safeName(media.name.replace(/\.(png|jpe?g|webp|gif|avif|mp4|webm|mov)$/i, ""), fallback), extension }
+  const fallback = attachmentFormat(media.path) ? "attachment" : mediaTypeOf(media.path) === "video" ? "video" : "picture"
+  return { stem: safeName(media.name.replace(/\.(png|jpe?g|webp|gif|avif|mp4|webm|mov|pdf|docx|xlsx)$/i, ""), fallback), extension }
 }
 
 // Points the addresses the server wrote at the files they became. Only
@@ -180,7 +183,7 @@ export async function buildProjectZip({
   const stopped = () => {
     if (signal?.aborted) throw new DOMException("The export was stopped.", "AbortError")
   }
-  const { project, layout } = await source.project()
+  const { project, layout, portable } = await source.project()
   stopped()
 
   const writer = new ZipWriter()
@@ -190,6 +193,8 @@ export async function buildProjectZip({
   // Where each picture or video went, by its name in Storage; null when it
   // did not come. A file two documents show is in the zip once.
   const mediaFiles = new Map<string, string | null>()
+  const portableFiles: PortableManifest["media"] = []
+  const portableStates = new Set<string>()
   const progress: ExportProgress = { documents: 0, totalDocuments: layout.documents.length, files: 0, totalFiles: 0 }
   // What made it into the zip.
   let documentsWritten = 0
@@ -237,7 +242,7 @@ export async function buildProjectZip({
     const exported = await read(layout.documents.slice(at, at + BATCH).map((document) => document.id))
 
     // Pictures and videos first, so that what shows them knows whether they came.
-    const wanted: { path: string; file: string }[] = []
+    const wanted: { path: string; file: string; documentId: string }[] = []
     for (const document of exported) {
       if ("error" in document) continue
       const home = byId.get(document.id)!
@@ -246,13 +251,14 @@ export async function buildProjectZip({
         const { stem, extension } = mediaName(media)
         const file = `${home.path}/${claimName(taken(home.path), stem, [extension])}${extension}`
         mediaFiles.set(media.path, file)
-        wanted.push({ path: media.path, file })
+        const pathDocument = media.path.split("/")[2]
+        wanted.push({ path: media.path, file, documentId: byId.has(pathDocument) ? pathDocument : document.id })
       }
     }
     progress.totalFiles += wanted.length
     report()
     const signed = wanted.length ? await source.sign(wanted.map((media) => media.path)) : new Map<string, string | null>()
-    for (const { path, file } of wanted) {
+    for (const { path, file, documentId } of wanted) {
       stopped()
       const url = signed.get(path)
       const blob = url ? await source.download(url) : null
@@ -268,6 +274,7 @@ export async function buildProjectZip({
         mediaFiles.set(path, null)
       } else {
         await writer.file(file, blob!)
+        if (portable) portableFiles.push({ path, file, documentId })
         filesWritten++
       }
       progress.files++
@@ -286,6 +293,13 @@ export async function buildProjectZip({
         continue
       }
       documentsWritten++
+      if (portable && document.state && writer.entries + home.files.length + 1 < MAX_ZIP_ENTRIES) {
+        const state = fromBase64(document.state)
+        if (state.length <= MAX_PORTABLE_STATE && writer.bytes + state.length < MAX_ZIP_BYTES) {
+          await writer.file(portableState(document.id), new Blob([state as Uint8Array<ArrayBuffer>]))
+          portableStates.add(document.id)
+        }
+      }
       const mediaUrls = new Map(document.media.map((media) => [media.path, media.url]))
       if (document.type === "text") {
         const from = fileOf(home)
@@ -324,6 +338,16 @@ export async function buildProjectZip({
     report()
   }
 
+  let restorable = false
+  if (portable && !leftOut.length && portableStates.size === layout.documents.length && writer.entries + 3 <= MAX_ZIP_ENTRIES) {
+    const manifest = portableManifest.safeParse({ format: "zihuabu-project", version: 1, origin, name: project.name, ...portable, media: portableFiles })
+    const contents = manifest.success ? JSON.stringify(manifest.data) : ""
+    if (contents && strToU8(contents).length <= MAX_PORTABLE_MANIFEST) {
+      writer.text(PORTABLE_MANIFEST, contents)
+      restorable = true
+    }
+  }
+  if (portable && !restorable) leftOut.push({ path: PORTABLE_MANIFEST, reason: "Full editable restore is unavailable for this ZIP." })
   const about = { project, layout, origin, exportedAt, leftOut }
   writer.text(MANIFEST_FILE, manifestJson(about))
   writer.text(README_FILE, readmeText(about))
@@ -333,5 +357,6 @@ export async function buildProjectZip({
     documents: documentsWritten,
     files: filesWritten,
     leftOut,
+    restorable,
   }
 }

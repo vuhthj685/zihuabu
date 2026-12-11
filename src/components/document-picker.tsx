@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { useDocumentStore } from "@/lib/documents/store"
 import { createClient } from "@/lib/supabase/client"
 import type { DocumentType } from "@/lib/tree"
 
@@ -33,6 +34,7 @@ export function DocumentPicker({
   onPick: (document: PickedDocument) => void
 }) {
   const translate = useTranslations()
+  const store = useDocumentStore()
 
   const [query, setQuery] = useState("")
   const [results, setResults] = useState<PickedDocument[] | null>(null)
@@ -41,6 +43,11 @@ export function DocumentPicker({
     if (!open) return
     let cancelled = false
     const timer = setTimeout(async () => {
+      if (store.listDocuments) {
+        const term = query.trim().toLowerCase()
+        setResults(store.listDocuments().filter((doc) => doc.id !== excludeId && doc.title.toLowerCase().includes(term)).slice(0, 20))
+        return
+      }
       // Only what is in view: nothing in the trash, nor inside something that
       // is. What a function returns is ordered only by a column it selects.
       let request = createClient()
@@ -59,7 +66,7 @@ export function DocumentPicker({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [open, query, projectId, excludeId])
+  }, [open, query, projectId, excludeId, store])
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

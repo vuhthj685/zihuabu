@@ -4,14 +4,14 @@ import { dirname, join } from "node:path"
 import { zipSync } from "fflate"
 
 if (process.env.NEXT_PUBLIC_SUBCANVAS_EDITION === "personal") {
-  const destination = "public/source/zihuabu.zip"
+  const destination = process.env.SUBCANVAS_SOURCE_DESTINATION ?? "public/source/zihuabu.zip"
   const roots = [
     "AGENTS.md", "CLAUDE.md", "LICENSE", "README.md", "REQUIREMENTS.md", "CONTRIBUTING.md", "SECURITY.md",
     ".env.example", ".gitignore", ".dockerignore", ".claude-plugin", ".subcanvas", ".github", ".vercelignore",
     "Dockerfile", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "components.json",
     "next.config.ts", "eslint.config.mjs", "postcss.config.mjs", "tsconfig.json",
     "vercel.json", "vitest.config.ts", "playwright.config.ts",
-    "src", "docs", "scripts", "public", "plugins", "e2e", "supabase",
+    "src", "docs", "scripts", "public", "plugins", "e2e", "supabase", "browser",
   ]
   const omitted = new Set([".DS_Store", ".auth", ".temp", ".branches", "out", "public/source"])
   const files = {}

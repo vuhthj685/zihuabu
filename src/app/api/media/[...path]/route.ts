@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server"
 
 import { createClient } from "@/lib/supabase/server"
-import { MEDIA_BUCKETS, mediaTypeOf, parseMediaPath } from "@/lib/whiteboard/media"
+import { attachmentFormat, MEDIA_BUCKETS, mediaTypeOf, parseMediaPath } from "@/lib/whiteboard/media"
 
 // An address for a whiteboard's picture or video that stays the same: what
 // "Open the file" in the panel links to, and what an agent is given to show
@@ -21,7 +21,9 @@ export async function GET(_request: NextRequest, context: RouteContext<"/api/med
   const path = parseMediaPath((await context.params).path.join("/"))
   const supabase = await createClient()
   const { data } = path
-    ? await supabase.storage.from(MEDIA_BUCKETS[mediaTypeOf(path)]).createSignedUrl(path, SIGNED_FOR_SECONDS)
+    ? await supabase.storage.from(MEDIA_BUCKETS[mediaTypeOf(path)]).createSignedUrl(path, SIGNED_FOR_SECONDS, {
+        download: attachmentFormat(path) ? true : undefined,
+      })
     : { data: null }
 
   // The same answer for a file that is not there and one that is not theirs.

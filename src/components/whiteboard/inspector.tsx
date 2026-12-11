@@ -10,12 +10,14 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Textarea } from "@/components/ui/textarea"
+import { browserEdition } from "@/lib/edition"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { ProjectSource } from "@/lib/github/source"
 import { codeLinkOf, codeUrlFromInput, describeCodeUrl, type CodeLink } from "@/lib/whiteboard/code-link"
 import type { WhiteboardContext } from "@/lib/whiteboard/description-document"
 import { mediaHref } from "@/lib/whiteboard/media"
+import { useMediaUrl } from "@/lib/whiteboard/media-urls"
 import {
   COLOR_KEYS,
   COLORS,
@@ -483,6 +485,8 @@ function MediaFields({
   onChange: (patch: Partial<Omit<WbNode, "id">>) => void
 }) {
   const translate = useTranslations()
+  const localFile = useMediaUrl(browserEdition ? node.mediaPath : null)
+  const fileHref = browserEdition ? localFile.url : node.mediaPath && mediaHref(node.mediaPath)
 
   return (
     <>
@@ -517,14 +521,14 @@ function MediaFields({
               {node.mediaWidth} × {node.mediaHeight} px
             </span>
           )}
-          <a
-            href={mediaHref(node.mediaPath)}
+          {fileHref && <a
+            href={fileHref}
             target="_blank"
             rel="noreferrer"
             className="ml-auto inline-flex items-center gap-1 text-cobalt underline-offset-2 hover:underline"
           >
             {translate("Open the file") + " "}<ExternalLink aria-hidden className="size-3" />
-          </a>
+          </a>}
         </div>
       )}
       <OwnCode link={link} />

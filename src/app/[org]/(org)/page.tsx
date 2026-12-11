@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils"
 
 import { ImportProject } from "./import-project-form"
 import { NewProject } from "./new-project-form"
+import { RestoreProject } from "./restore-project-form"
 
 // An import reads a whole repository before it answers.
 export const maxDuration = 60
@@ -65,6 +66,7 @@ export default async function OrgPage({ params, searchParams }: PageProps<"/[org
           canEdit &&
           Boolean(projects?.length) && (
             <div className="flex flex-wrap justify-end gap-2">
+              {hasRole(role, "admin") && <RestoreProject org={{ id: org.id, slug: org.slug }} />}
               <ImportProject slug={org.slug} canPublish={canPublish} privateLimit={privateLimit} resume={resume} />
               <NewProject slug={org.slug} orgId={org.id} canPublish={canPublish} privateLimit={privateLimit} />
             </div>
@@ -119,6 +121,7 @@ export default async function OrgPage({ params, searchParams }: PageProps<"/[org
           </p>
           {canEdit && (
             <div className="mt-2 flex flex-wrap justify-center gap-2">
+              {hasRole(role, "admin") && <RestoreProject org={{ id: org.id, slug: org.slug }} />}
               <ImportProject slug={org.slug} canPublish={canPublish} privateLimit={privateLimit} resume={resume} />
               <NewProject slug={org.slug} orgId={org.id} canPublish={canPublish} privateLimit={privateLimit} />
             </div>

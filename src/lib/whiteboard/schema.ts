@@ -2,7 +2,7 @@ import * as Y from "yjs"
 
 import { parseCodeUrl } from "./code-link"
 import { COLOR_KEYS, iconName, singleEmoji, type ColorKey } from "./marks"
-import { mediaTypeOf, parseMediaPath, type MediaType } from "./media"
+import { attachmentFormat, mediaTypeOf, parseMediaPath, type MediaType } from "./media"
 import { NODE_SHAPES, type NodeShape } from "./shapes"
 
 // The shape of a whiteboard inside its Y.Doc. See docs/ARCHITECTURE.md,
@@ -170,7 +170,8 @@ const numberOrNull = (map: Y.Map<unknown>, key: string) => {
 // Reads are defensive: the document is shared, so another client (or a
 // future version) may have written something unexpected.
 export function readNode(id: string, map: Y.Map<unknown>): WbNode {
-  const mediaPath = parseMediaPath(map.get("mediaPath"))
+  const storedPath = parseMediaPath(map.get("mediaPath"))
+  const mediaPath = storedPath && !attachmentFormat(storedPath) ? storedPath : null
   return {
     id,
     kind: pick(map, "kind", ["plain", "text", "group", "media", "link"] as const, "plain"),

@@ -3,15 +3,19 @@ import "server-only"
 import type { SupabaseClient } from "@supabase/supabase-js"
 
 import { readProjectSource, type ProjectSource } from "@/lib/github/source"
+import { readItemIcon } from "@/lib/item-icon"
 import { documentHref } from "@/lib/navigation"
 import { publicProjectPath } from "@/lib/public-route"
 import type { Database } from "@/lib/supabase/database.types"
 import { loadDocument } from "@/lib/sync/server-document"
+import { toBase64 } from "@/lib/sync/encoding"
 import { mediaHref } from "@/lib/whiteboard/media"
+import { encodeStateAsUpdate } from "yjs"
 
 import { layoutInView, type ExportDocumentRow, type ExportFolderRow, type ExportLayout } from "./layout"
 import { exportMarkdown, linkedDocumentIds, readTextBlocks, type ExportedMedia, type LinkedDocument } from "./markdown"
 import { readWhiteboard, whiteboardSvg, type WhiteboardContents } from "./whiteboard"
+import type { PortableRows } from "./portable"
 
 // What an export reads, through the caller's own client: row-level security
 // decides what they get, exactly as it does for the pages they read. A
@@ -43,13 +47,14 @@ async function everyRow<T>(page: (from: number, to: number) => PromiseLike<{ dat
 export type ProjectExport = {
   project: { id: string; name: string; repository: ProjectSource | null }
   layout: ExportLayout
+  portable?: PortableRows
 }
 
 // The project's folders and documents, and where each goes in the zip. Null
 // when the project cannot be read.
 export async function readProjectLayout(supabase: Client, projectId: string): Promise<ProjectExport | null> {
   if (!isUuid(projectId)) return null
-  const { data: row } = await supabase.from("projects").select("id, name, source").eq("id", projectId).maybeSingle()
+  const { data: row } = await supabase.from("projects").select("id, name, source, icon, visibility").eq("id", projectId).maybeSingle()
   if (!row) return null
   const project = { id: row.id, name: row.name, repository: readProjectSource(row.source) }
 
@@ -62,10 +67,10 @@ export async function readProjectLayout(supabase: Client, projectId: string): Pr
         .order("id")
         .range(from, to)
     ),
-    everyRow<ExportDocumentRow & { deleted_at: string | null }>((from, to) =>
+    everyRow<ExportDocumentRow & Pick<Database["public"]["Tables"]["documents"]["Row"], "deleted_at" | "parent_object_id" | "icon">>((from, to) =>
       supabase
         .from("documents")
-        .select("id, title, type, kind, folder_id, parent_document_id, position, deleted_at")
+        .select("id, title, type, kind, folder_id, parent_document_id, parent_object_id, position, deleted_at, icon")
         .eq("project_id", project.id)
         .order("id")
         .range(from, to)
@@ -73,7 +78,20 @@ export async function readProjectLayout(supabase: Client, projectId: string): Pr
   ])
   if (!folders || !documents) return null
 
-  return { project, layout: layoutInView(folders, documents) }
+  const layout = layoutInView(folders, documents)
+  if (row.visibility !== "private") return { project, layout }
+  const folderIds = new Set(layout.folders.map(({ id }) => id))
+  const documentIds = new Set(layout.documents.map(({ id }) => id))
+  const portable: PortableRows = {
+    icon: readItemIcon(row.icon),
+    folders: folders.filter(({ id }) => folderIds.has(id)).map(({ id, name, parent_folder_id, position }) => ({ id, name, parent_folder_id, position })),
+    documents: documents.filter(({ id }) => documentIds.has(id)).map((document) => ({
+      id: document.id, title: document.title, type: document.type, kind: document.kind, position: document.position,
+      folder_id: document.folder_id, parent_document_id: document.parent_document_id, parent_object_id: document.parent_object_id,
+      icon: readItemIcon(document.icon),
+    })),
+  }
+  return { project, layout, portable }
 }
 
 // The title and the address in the app of each document, as the reader can
@@ -108,7 +126,7 @@ export async function linkedDocuments(supabase: Client, origin: string, ids: str
   return found
 }
 
-export type ExportedText = { id: string; type: "text"; title: string; markdown: string; media: ExportedMedia[]; links: Record<string, string> }
+export type ExportedText = { id: string; type: "text"; title: string; markdown: string; media: ExportedMedia[]; links: Record<string, string>; state?: string }
 export type ExportedWhiteboard = WhiteboardContents & {
   id: string
   type: "whiteboard"
@@ -117,6 +135,7 @@ export type ExportedWhiteboard = WhiteboardContents & {
   media: ExportedMedia[]
   // The documents its boxes and arrows hold, as the reader can see them.
   links: Record<string, LinkedDocument>
+  state?: string
 }
 export type ExportedDocument = ExportedText | ExportedWhiteboard | { id: string; error: string }
 
@@ -131,16 +150,17 @@ export async function projectRepository(supabase: Client, projectId: string) {
 export async function exportDocument(
   supabase: Client,
   document: { id: string; title: string; type: "text" | "whiteboard" },
-  { origin, host, repository = null }: { origin: string; host: string; repository?: ProjectSource | null }
+  { origin, host, repository = null, includeState = false }: { origin: string; host: string; repository?: ProjectSource | null; includeState?: boolean }
 ): Promise<ExportedDocument> {
   const doc = await loadDocument(supabase, document.id)
   if (!doc) return { id: document.id, error: UNREADABLE }
+  const state = includeState ? toBase64(encodeStateAsUpdate(doc)) : undefined
 
   if (document.type === "text") {
     const blocks = readTextBlocks(doc)
     const documents = await linkedDocuments(supabase, origin, linkedDocumentIds(blocks, origin))
     const exported = await exportMarkdown(blocks, { title: document.title, origin, documents })
-    return { id: document.id, type: "text", title: document.title, ...exported }
+    return { id: document.id, type: "text", title: document.title, ...exported, state }
   }
 
   const contents = readWhiteboard(doc)
@@ -162,6 +182,7 @@ export async function exportDocument(
     ...contents,
     media: [...media.values()],
     links,
+    state,
   }
 }
 

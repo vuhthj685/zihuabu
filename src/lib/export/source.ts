@@ -27,7 +27,7 @@ export function exportSource(projectId: string, signal: AbortSignal): ExportSour
 
     // One line of JSON per document, read as it arrives.
     async *documents(ids) {
-      const response = await fetch(`${base}/documents?ids=${ids.join(",")}`, { signal, cache: "no-store" })
+      const response = await fetch(`${base}/documents?portable=1&ids=${ids.join(",")}`, { signal, cache: "no-store" })
       if (!response.ok || !response.body) throw new ExportError("The documents could not be read.")
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
       let buffered = ""

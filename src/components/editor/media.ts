@@ -3,7 +3,11 @@
 import { useEffect } from "react"
 
 import type { Refused } from "@/components/limit-refusal"
+import { browserEdition } from "@/lib/edition"
+import type { Translator } from "@/lib/i18n/messages"
 import {
+  ATTACHMENT_MAX_BYTES,
+  attachmentFormat,
   classifyMedia,
   isFreePlanStorageLimit,
   mediaDocumentId,
@@ -31,6 +35,7 @@ export function mediaPathOf(url: string) {
 
 export async function resolveFileUrl(url: string) {
   const path = mediaPathOf(url)
+  if (path && attachmentFormat(path) && !browserEdition) return url
   return (path && (await signedMediaUrl(path))) || url
 }
 
@@ -58,13 +63,16 @@ function removeBlock(documentId: string, blockId: string) {
 // has already put an empty block where the file goes; a file that is not
 // taken leaves nothing behind but a message saying why, which `refuse` shows
 // (the free plan's storage cap as a plan limit).
-export function uploader(home: MediaHome, refuse: (refused: Refused) => void) {
+export function uploader(home: MediaHome, refuse: (refused: Refused) => void, translate: Translator) {
   return async (file: File, blockId?: string) => {
     try {
-      const format = classifyMedia(file)
-      if ("error" in format) throw new Error(`${file.name} ${format.error} Other files cannot be added yet.`)
+      const attachment = attachmentFormat(file.name)
+      const format = attachment ?? classifyMedia(file)
+      if (attachment && file.size > ATTACHMENT_MAX_BYTES) throw new Error("An attachment can be up to 10 MB.")
+      if ("error" in format) throw new Error("Choose a supported image, video, PDF, Word or Excel file within the size limit.")
       const path = mediaPath(home, crypto.randomUUID(), format.extension)
-      await uploadMedia(file, path, { onProgress: () => {}, signal: new AbortController().signal })
+      const upload = attachment ? new File([file], file.name, { type: attachment.type }) : file
+      await uploadMedia(upload, path, { onProgress: () => {}, signal: new AbortController().signal })
       // Whoever added it already has it.
       rememberLocalMedia(path, URL.createObjectURL(file))
       return mediaHref(path)
@@ -72,7 +80,7 @@ export function uploader(home: MediaHome, refuse: (refused: Refused) => void) {
       if (blockId) removeBlock(home.documentId, blockId)
       const message = error instanceof Error ? error.message : "The upload failed. Try again."
       refuse({
-        error: message.startsWith(file.name) ? message : `${file.name} was not added. ${message}`,
+        error: translate("Could not add {0}. {1}", file.name, translate(message)),
         ...(isFreePlanStorageLimit(message) ? { limit: true as const } : {}),
       })
       throw error

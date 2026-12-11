@@ -112,8 +112,8 @@ export function ExportDialog({
             <ul className="flex flex-col gap-1.5 rounded-lg border border-rule bg-paper p-3 text-xs leading-relaxed text-graphite">
               <li>{translate("Pages are Markdown files.")}</li>
               <li>{translate("Whiteboards are SVG pictures, each with a JSON file of its boxes, arrows and groups and what each one holds.")}</li>
-              <li>{translate("Pictures and videos are files beside the documents that show them.")}</li>
-              <li>{translate("Import files brings the pages back from the zip.")}</li>
+              <li>{translate("Pictures, videos and attachments are included as files.")}</li>
+              <li>{translate("Complete private project ZIPs can be restored as editable projects from the project list.")}</li>
             </ul>
             <DialogFooter className="items-center">
               <p className="mr-auto text-xs text-graphite">{translate("It is put together in this tab.")}</p>
@@ -173,6 +173,7 @@ export function ExportDialog({
                 {stage.zip.files ? " " + translate("and {0}", count(stage.zip.files, "picture or video", "pictures and videos")) + "" : ""}{translate(". Your browser saves it with your other downloads.")}
               </DialogDescription>
             </DialogHeader>
+            {stage.zip.restorable && <p className="text-sm text-graphite">{translate("To continue editing on another device, open the project list and choose Restore project ZIP.")}</p>}
             {stage.zip.leftOut.length > 0 && (
               <div className="flex min-w-0 flex-col gap-1.5">
                 <p className="text-sm">
@@ -185,7 +186,7 @@ export function ExportDialog({
                 >
                   {stage.zip.leftOut.map((item) => (
                     <li key={item.path} className="break-words">
-                      {item.path}: {item.reason}
+                      {item.path}: {translate(item.reason)}
                     </li>
                   ))}
                 </ul>

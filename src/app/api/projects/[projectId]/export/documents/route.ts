@@ -29,10 +29,17 @@ export async function GET(request: NextRequest, context: RouteContext<"/api/proj
     return Response.json({ error: `Ask for 1 to ${MAX_BATCH} documents by id.` }, { status: 400, headers: PRIVATE })
 
   const supabase = await createClient()
-  const [{ data: rows }, repository] = await Promise.all([
-    supabase.from("documents").select("id, title, type").eq("project_id", projectId).is("deleted_at", null).in("id", ids),
+  const portable = request.nextUrl.searchParams.get("portable") === "1"
+  const [repository, access] = await Promise.all([
     projectRepository(supabase, projectId),
+    portable ? supabase.from("projects").select("visibility").eq("id", projectId).maybeSingle() : null,
   ])
+  const includeState = access?.data?.visibility === "private"
+  // Public readers use the table's live-document policy. The stricter
+  // private backup listing also excludes documents below a trashed parent.
+  const { data: rows } = await (includeState
+    ? supabase.rpc("documents_in_view", { p_project_id: projectId }).select("id, title, type").in("id", ids)
+    : supabase.from("documents").select("id, title, type").eq("project_id", projectId).is("deleted_at", null).in("id", ids))
   const byId = new Map(rows?.map((row) => [row.id, row]))
   const origin = requestOrigin(request)
   const host = new URL(origin).host
@@ -42,7 +49,7 @@ export async function GET(request: NextRequest, context: RouteContext<"/api/proj
     for (const id of ids) {
       const row = byId.get(id)
       if (!row) yield { id, error: UNREADABLE }
-      else yield await exportDocument(supabase, row, { origin, host, repository }).catch(() => ({ id, error: UNREADABLE }))
+      else yield await exportDocument(supabase, row, { origin, host, repository, includeState }).catch(() => ({ id, error: UNREADABLE }))
     }
   }
 

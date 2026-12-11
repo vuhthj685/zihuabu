@@ -8,6 +8,8 @@
 // so it waits until something else is copied, or the tab closes. The server
 // removes only what the whiteboard no longer shows (app/api/media/release).
 
+import { browserEdition } from "@/lib/edition"
+
 const BATCH = 100
 
 const pending = new Map<string, Set<string>>()
@@ -16,7 +18,7 @@ let onClipboard = new Set<string>()
 let listening = false
 
 export function mediaRemoved(whiteboardId: string, paths: string[]) {
-  if (!paths.length) return
+  if (browserEdition || !paths.length) return
   const waiting = pending.get(whiteboardId) ?? new Set()
   for (const path of paths) waiting.add(path)
   pending.set(whiteboardId, waiting)

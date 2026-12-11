@@ -145,6 +145,7 @@ export default async function AgentsPage({ params }: PageProps<"/[org]/agents">)
           </p>
         </div>
         <ol className="flex flex-col gap-3">
+          <PromptField title={translate("Draw a flowchart in an existing whiteboard")} prompt={translate("In this whiteboard [paste your whiteboard link], draw an order flow from inquiry to quote, payment and shipment. Add a nested whiteboard to the quote node with the detailed steps. Keep my existing nodes.")} />
           {EXAMPLE_PROMPTS.map(({ title, prompt }) => (
             <PromptField key={title} title={translate(title)} prompt={translate(prompt)} />
           ))}

@@ -21,7 +21,7 @@ import {
   multiColumnDropCursor,
   withMultiColumn,
 } from "@blocknote/xl-multi-column"
-import { Bookmark, FileText, Link2, ListTree, Lightbulb, Radical, Sigma, Workflow } from "lucide-react"
+import { Bookmark, FileText, Link2, ListTree, Lightbulb, Paperclip, Radical, Sigma, Workflow } from "lucide-react"
 import { useTheme } from "next-themes"
 import { useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
@@ -32,13 +32,16 @@ import { importMermaid } from "@/app/[org]/[project]/import-actions"
 import { DocumentPicker } from "@/components/document-picker"
 import { useProjectAddresses } from "@/components/project-addresses"
 import { useShowRefusal } from "@/components/limit-refusal"
+import { Button } from "@/components/ui/button"
 import type { Locale } from "@/lib/i18n/locale"
 import type { LinkedObject } from "@/lib/document-links"
 import { useDocumentStore } from "@/lib/documents/store"
+import { browserEdition } from "@/lib/edition"
 import type { DocProvider } from "@/lib/sync/doc-provider"
 import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
 import { useSyncStatus } from "@/lib/sync/use-document-sync"
 import type { DocumentType } from "@/lib/tree"
+import { classifyMedia, MEDIA_ACCEPT } from "@/lib/whiteboard/media"
 
 import { createBookmark } from "./blocks/bookmark"
 import { createCallout } from "./blocks/callout"
@@ -81,10 +84,8 @@ function dictionary(locale: Locale) {
   return { ...words, slash_menu: slashMenu, multi_column: multiColumnLocales.en }
 }
 
-// Audio and other files are always refused on upload (./media.ts), so the
-// menu does not offer blocks for them. The items carry BlockNote's key at
-// runtime even though the React type leaves it out.
-const REFUSED_BLOCKS = new Set(["audio", "file"])
+// Audio uploads are not supported. Items carry BlockNote's key at runtime.
+const REFUSED_BLOCKS = new Set(["audio"])
 function offered(item: DefaultReactSuggestionItem) {
   return !REFUSED_BLOCKS.has((item as { key?: string }).key ?? "")
 }
@@ -135,6 +136,7 @@ export default function TextEditor({
   const store = useDocumentStore()
   const { resolvedTheme } = useTheme()
   const [picking, setPicking] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
 
   // Pictures and videos are filed under this document (./media.ts).
   const home = { orgId: context.orgId, projectId: context.projectId, documentId: context.documentId }
@@ -143,7 +145,7 @@ export default function TextEditor({
     withCollaboration({
       schema,
       // Without files, a picture or video block takes a link instead.
-      uploadFile: store.can.media ? uploader(home, showRefusal) : undefined,
+      uploadFile: store.can.media ? uploader(home, showRefusal, translate) : undefined,
       resolveFileUrl: store.can.media ? resolveFileUrl : undefined,
       dictionary: dictionary(locale),
       dropCursor: multiColumnDropCursor,
@@ -244,6 +246,19 @@ export default function TextEditor({
     const block = { type: "documentLink" as const, props: { docId } }
     if (isEmptyParagraph) editor.replaceBlocks([cursor], [block])
     else editor.insertBlocks([block], cursor, "after")
+  }
+
+  async function addFiles(files: File[]) {
+    const upload = uploader(home, showRefusal, translate)
+    for (const file of files) {
+      try {
+        const format = classifyMedia(file)
+        const url = await upload(file)
+        const type = "error" in format ? "file" : format.mediaType
+        const last = editor.document.at(-1)
+        if (last) editor.insertBlocks([{ type, props: { url, name: file.name } }], last, "after")
+      } catch { /* The uploader shows the file error. */ }
+    }
   }
 
   // A new document whose home is this one (R1.6).
@@ -352,6 +367,15 @@ export default function TextEditor({
 
   return (
     <TextDocumentContextProvider value={context}>
+      {browserEdition && editable && store.can.media && (
+        <div className="mb-2 px-5 md:px-13">
+          <Button size="sm" variant="outline" onClick={() => fileInput.current?.click()}><Paperclip />{translate("Add attachments")}</Button>
+          <input ref={fileInput} type="file" hidden multiple accept={`${MEDIA_ACCEPT},.pdf,.docx,.xlsx`} onChange={(event) => {
+            const input = event.currentTarget
+            void addFiles(Array.from(input.files ?? [])).finally(() => { input.value = "" })
+          }} />
+        </div>
+      )}
       <BlockNoteView
         editor={editor}
         editable={editable}

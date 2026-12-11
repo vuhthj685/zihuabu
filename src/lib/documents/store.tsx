@@ -42,6 +42,7 @@ export type DocumentStore = {
   // Told when what readMeta says may have changed. The database tells
   // nobody; a page is refreshed instead.
   subscribe?: (listener: () => void) => () => void
+  listDocuments?: () => { id: string; title: string; type: DocumentType }[]
   createDescription(context: WhiteboardContext, objectId: string, title: string): Promise<Created>
   createChildWhiteboard(context: WhiteboardContext, objectId: string, title: string): Promise<Created>
   // A page or whiteboard whose home is a page (R1.6).

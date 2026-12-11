@@ -26,6 +26,29 @@ const FORMATS: Record<string, { mediaType: MediaType; extension: string }> = {
   "video/quicktime": { mediaType: "video", extension: "mov" },
 }
 
+const ATTACHMENTS: Record<string, string> = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+}
+
+export function attachmentFormat(name: string) {
+  const extension = name.split(".").pop()?.toLowerCase() ?? ""
+  const type = Object.hasOwn(ATTACHMENTS, extension) ? ATTACHMENTS[extension] : null
+  return type && name.includes(".") ? { type, extension } : null
+}
+
+// Attachments use the existing 10 MB bucket, with the same document-level
+// access, quota and deletion policies. Canvas media stays image/video only.
+export const ATTACHMENT_MAX_BYTES = MEDIA_MAX_BYTES.image
+
+export function storedFileFormat(path: string) {
+  const attachment = attachmentFormat(path)
+  if (attachment) return { type: attachment.type, limit: ATTACHMENT_MAX_BYTES }
+  const type = mediaTypeOfName(path)
+  return type ? { type, limit: MEDIA_MAX_BYTES[type.startsWith("video/") ? "video" : "image"] } : null
+}
+
 // For a file input's `accept`.
 export const MEDIA_ACCEPT = Object.keys(FORMATS).join(",")
 
@@ -93,7 +116,7 @@ export function formatBytes(bytes: number) {
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 const EXTENSIONS = Object.values(FORMATS).map((format) => format.extension)
-const PATH = new RegExp(`^${UUID}/${UUID}/(${UUID})/${UUID}\\.(${EXTENSIONS.join("|")})$`)
+const PATH = new RegExp(`^${UUID}/${UUID}/(${UUID})/${UUID}\\.(${[...EXTENSIONS, ...Object.keys(ATTACHMENTS)].join("|")})$`)
 
 // <org>/<project>/<document>/<file>.<extension>. Row-level security reads the
 // document out of it and gives the file the document's readers and editors.

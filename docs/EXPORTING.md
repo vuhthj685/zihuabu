@@ -104,6 +104,12 @@ Colors are names (`red`, `blue`, …), which each theme draws in its own shade.
 
 ## Bringing it back
 
+For a complete private project ZIP, open the workspace's project list and choose **Restore project ZIP**. It creates a new private project with editable whiteboards, nested documents and the original files. Links within the project point to the restored items. The new project has its own URLs. PDF, `.docx` and `.xlsx` attachments added to a page are part of the ZIP.
+
+The export reports an incomplete backup if any document or attachment could not be read or the backup exceeds the restore limits. Restore accepts at most 5,000 ZIP entries, 2,000 documents, 2,000 folders and 2 MB of editable state per document. The export still includes the ordinary files it could produce.
+
+### Importing the ordinary files
+
 Import files ([IMPORTING.md](IMPORTING.md)) takes the zip as it is, or the folder it unzips to.
 
 What comes back:

@@ -70,15 +70,15 @@ test("a picture pasted into a text document is uploaded, is there after a reload
   }
 })
 
-test("a file that is not a picture or video is refused, says why, and leaves nothing behind", async ({ page }) => {
+test("an unsupported attachment is refused, says why, and leaves nothing behind", async ({ page }) => {
   await signUpWithOrg(page)
   await createProject(page, "Proj")
   await createTextDocument(page, `Notes ${freshId()}`)
 
   const editor = pageEditor(page)
   await editor.click()
-  await paste(page, { file: { name: "minutes.pdf", type: "application/pdf", base64: btoa("%PDF-1.4") } })
-  await expect(page.getByText(/minutes\.pdf is not a picture or video that can be added/)).toBeVisible()
+  await paste(page, { file: { name: "minutes.exe", type: "application/octet-stream", base64: btoa("test file") } })
+  await expect(page.getByText(/Could not add minutes\.exe/)).toBeVisible()
   await expect(editor.locator('[data-content-type="file"], [data-content-type="image"]')).toHaveCount(0)
 })
 

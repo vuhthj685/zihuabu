@@ -54,3 +54,5 @@ scripts/demo/out/
 
 # Generated corresponding source for personal deployments.
 /public/source/
+# Standalone browser build
+/out-browser/
