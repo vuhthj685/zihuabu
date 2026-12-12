@@ -336,11 +336,12 @@ export function xmind(text: string) {
       const id = crypto.randomUUID()
       const n = box(id, plainText(topic.title), rect({ x: level * 252, width: 192 }), {
         parentId,
+        topic:source??"@",layout:"right",
         description: plainText(topic.notes?.plain?.content),
       })
       scene.nodes.push(n)
       if (topic.image) scene.warnings++
-      if (source) scene.edges.push(line(source, id))
+      if (source) scene.edges.push(line(source, id,"",{direction:"none"}))
       const children = [...(topic.children?.attached ?? []), ...(topic.children?.detached ?? [])]
       const positions = children.map((c) => visit(c, level + 1, id))
       n.y = positions.length ? (positions[0] + positions.at(-1)!) / 2 : row++ * 108
@@ -420,7 +421,7 @@ export async function importDiagram(text: string, type: DiagramKind, name: strin
       const scope = a[level - 1] ?? null
       const source = a[level] ?? edge.source, target = b[level] ?? edge.target
       const crossing = source !== edge.source || target !== edge.target
-      edgesMap(docs.get(scope)!).set(edge.id, toYMap({ ...edge, source, target, ...(crossing ? { points: null } : {}) }))
+      edgesMap(docs.get(scope)!).set(edge.id, toYMap({ ...edge, source, target, ...(type==="xmind"?{branch:true}:{}), ...(crossing ? { points: null } : {}) }))
       function wires(scopes: string[], end: string, outgoing: boolean) {
         let parentEdgeId = edge.id
         for (let at = level; at < scopes.length; at++) {

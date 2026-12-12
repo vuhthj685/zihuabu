@@ -1,4 +1,4 @@
-import { ArrowLeft, FileArchive, FileText, Folder, LayoutGrid, List, MoreHorizontal, FolderPlus, Globe, Plus, Search, Menu, Presentation as PresentIcon, Trash2, Workflow } from "lucide-react"
+import { PanelLeft, ChevronRight, Maximize, ArrowLeft, FileArchive, FileText, Folder, LayoutGrid, List, MoreHorizontal, FolderPlus, Globe, Plus, Search, Menu, Presentation as PresentIcon, Trash2, Workflow } from "lucide-react"
 import { ThemeProvider } from "next-themes"
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
@@ -49,7 +49,7 @@ function Application() {
   }, [locale])
   return <LanguageProvider locale={locale}><ThemeProvider attribute="class" enableSystem><TooltipProvider>
     <Screen switchLanguage={() => setLocale(locale === "en" ? "zh-CN" : "en")} />
-    <Toaster position="top-center" />
+    <Toaster position="bottom-center" closeButton duration={1500} />
   </TooltipProvider></ThemeProvider></LanguageProvider>
 }
 
@@ -74,11 +74,11 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
       setProjects(rows=>rows?.map(row=>row.id===saved.id?saved:row))
       setError("")
       if (patch.trashed) toast(t("Moved “{0}” to trash.", item.name), {
-        id: item.id, duration: 7000,
+        id: "trash", duration: 3000,
         action: { label: t("Undo"), onClick: () => void mark(item, { trashed: false }) },
       })
       if (patch.trashed === false) {
-        toast.dismiss(item.id)
+        toast.dismiss("trash")
         toast.success(t("Restored “{0}”.", item.name))
       }
     } catch { setError("This browser could not save the changes.") }
@@ -237,7 +237,7 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
             if (!window.confirm(t("Delete “{0}” and its files from this browser?", item.name))) return
             void deleteProject(item).then(() => {
               forgetDeletedDrafts(item.id)
-              toast.dismiss(item.id)
+              toast.dismiss("trash")
               setProjects((rows) => rows?.filter((row) => row.id !== item.id))
             }, () => {
               setError("Could not delete the project. Check whether it was restored in another tab.")
@@ -312,6 +312,8 @@ function QuickStart({ open, onOpen }: { open: boolean; onOpen: (open: boolean) =
     <DialogTitle>{t("Quick start")}</DialogTitle>
     <ol className="list-decimal space-y-3 pl-6 text-sm">
       <li>{t("Create a project, then choose Add first node and type a name. Press Tab to connect the next node.")}</li>
+      <li>{t("Double-click empty space or press / to insert content. Right-click for the tool ring.")}</li>
+      <li>{t("Mind maps: Tab adds a child, Enter adds a sibling. Use More to hide a topic or change the layout.")}</li>
       <li>{t("Select a node and drag from a connector to link it to the next node.")}</li>
       <li>{t("Open the node menu to create a child canvas. Use the small arrow on the node to expand it in place.")}</li>
       <li>{t("Drag the title bar to move an expanded canvas. Drag an item inside to move only that item.")}</li>
@@ -351,11 +353,28 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   }, [])
   const [exporting, setExporting] = useState(false)
   const [search, setSearch] = useState(false)
+  useEffect(()=>{
+    const show=()=>setSearch(true)
+    window.addEventListener("find-tag",show)
+    return ()=>window.removeEventListener("find-tag",show)
+  },[])
   const [exportOptions, setExportOptions] = useState(false)
   const [settings, setSettings] = useState(false)
   const [commandsOpen, setCommandsOpen] = useState(false)
   const [guide, setGuide] = useState(false)
   const [presentation, setPresentation] = useState<Awaited<ReturnType<typeof buildPresentation>> | null>(null)
+  const [focusMode,setFocusMode]=useState(false)
+  const [options,setOptions]=useState("")
+  useEffect(()=>{
+    const restore=()=>{if(!document.fullscreenElement)setFocusMode(false)}
+    document.addEventListener("fullscreenchange",restore)
+    return ()=>document.removeEventListener("fullscreenchange",restore)
+  },[])
+  const [editing,setEditing]=useState("")
+  const [folded,setFolded]=useState<string[]>([])
+  const [hideNav,setHideNav]=useState(false)
+  const clickTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+  useEffect(()=>()=>clearTimeout(clickTimer.current),[])
   const [nav, setNav] = useState(false)
   const [folder, setFolder] = useState<string | null>(null)
   const [trash, setTrash] = useState(false)
@@ -378,11 +397,11 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   const currentFolder = folder && project.folders.find((item) => item.id === folder && !item.deleted)
   const context = { orgId, projectId: project.id, slug: "workspace", via: trail.map((item) => item.id) }
 
-  async function newDocument(type: BrowserDocument["type"]) {
+  async function newDocument(type: BrowserDocument["type"],kind?:"mind"|"grid"|"plain") {
     setStatus("")
-    const result = await session.create({ type, title: t(type === "text" ? "Page" : "Whiteboard"), folder_id: currentFolder ? currentFolder.id : null })
+    const result = await session.create({ type, title: t(kind==="plain"?"Flowchart":kind==="mind"?"Mind map":kind==="grid"?"Data table":type === "text" ? "Page" : "Whiteboard"), folder_id: currentFolder ? currentFolder.id : null })
     if (result.error) setStatus(result.error)
-    else if (result.id) { router.push(addresses.href(result.id)); setNav(false) }
+    else if (result.id) { if(kind) sessionStorage.setItem("start:"+result.id,kind); router.push(addresses.href(result.id)); setNav(false) }
   }
 
   async function newFolder() {
@@ -423,7 +442,7 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   async function trashDocument(row: BrowserDocument) {
     await session.patch(row.id, { deleted: true })
     toast(t("Moved “{0}” to trash.", row.title), {
-      id: row.id, duration: 7000,
+      id: "trash", duration: 3000,
       action: { label: t("Undo"), onClick: () => perform(session.patch(row.id, { deleted: false })) },
     })
   }
@@ -505,14 +524,74 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     return () => { window.removeEventListener("keydown", listener); window.removeEventListener("zihuabu-stored", schedule); if (timer) clearTimeout(timer) }
   }, [])
 
+  async function copyRow(row:BrowserDocument){
+    const {copyBranches}=await import("./copy-branches")
+    const result=await copyBranches(project,row.id,new Map(),{row,title:t("Copy of {0}",row.title).slice(0,200)})
+    await session.reload()
+    const key=result.roots.get(row.id)
+    if(key)router.push("/workspace/"+project.id+"/d/"+key)
+  }
+  const activeTrail=JSON.stringify([...trail.map(item=>item.id),doc?.id])
+  useEffect(()=>{
+    const parents=new Set(JSON.parse(activeTrail))
+    const expand=requestAnimationFrame(()=>setFolded(old=>old.some(id=>parents.has(id))?old.filter(id=>!parents.has(id)):old))
+    const timer=setTimeout(()=>document.querySelector("nav a[aria-current=page]")?.scrollIntoView({block:"nearest"}),50)
+    return ()=>{cancelAnimationFrame(expand);clearTimeout(timer)}
+  },[activeTrail])
+  function editTitle(id:string,name:string,isFolder=false) {
+    let cancelled=false
+    return <input autoFocus aria-label={t("Edit name")} defaultValue={name} maxLength={isFolder?120:200}
+      className="w-full min-w-0 rounded border border-cobalt bg-sheet px-2 py-1 text-sm"
+      onFocus={event=>event.currentTarget.select()}
+      onKeyDown={event=>{
+        event.stopPropagation()
+        if(event.nativeEvent.isComposing)return
+        if(event.key==="Escape") {cancelled=true;setEditing("")}
+        if(event.key==="Enter")event.currentTarget.blur()
+      }}
+      onBlur={event=>{
+        setEditing("")
+        const next=event.target.value.trim()
+        if(cancelled||!next||next===name)return
+        if(isFolder)perform(editFolder(id,{name:next}))
+        else perform(session.store.rename({...addresses.project,orgId,projectId:project.id},id,next).then(result=>{
+          if("error" in result) setStatus(result.error)
+        }))
+      }}/>
+  }
+  function toggleRow(id:string) {
+    return <button className="shrink-0 p-0.5" aria-label={t(folded.includes(id)?"Expand directory":"Collapse directory")} aria-expanded={!folded.includes(id)}
+      onClick={()=>setFolded(old=>old.includes(id)?old.filter(key=>key!==id):[...old,id])}><ChevronRight className={"size-3 "+(folded.includes(id)?"":"rotate-90")}/></button>
+  }
+  function dropRow(e:React.DragEvent, folder:string|null,before?:BrowserDocument) {
+    e.preventDefault()
+    e.stopPropagation()
+    const id=e.dataTransfer.getData("application/x-zihuabu")
+    const source=docs.find(row=>row.id===id)
+    if(!source || source.id===before?.id || (source.parent_object_id && source.parent_document_id!==(before?.parent_document_id??null)))return
+    const rect=e.currentTarget.getBoundingClientRect()
+    const nest=before&&!source.parent_object_id&&e.clientX>rect.left+rect.width*.65
+    const parent=nest && before?before.id:before?.parent_document_id??null
+    if(nest){folder=null;before=undefined}
+    for(let key:string|null=parent;key;){
+      if(key===id)return
+      key=docs.find(row=>row.id===key)?.parent_document_id??null
+    }
+    perform(session.change(value=>{
+      const order=value.documents.filter(row=>row.id!==id && row.folder_id===folder && row.parent_document_id===parent).sort((a,b)=>a.position-b.position).map(row=>row.id)
+      order.splice(before?order.indexOf(before.id):order.length,0,id)
+      return {...value,documents:value.documents.map(row=>order.includes(row.id)?{...row,position:order.indexOf(row.id),parent_document_id:parent,folder_id:folder}:row)}
+    }))
+  }
   function tree(folderId: string | null, parentId: string | null) {
     const folders = parentId ? [] : project.folders.filter((entry) => !entry.deleted && entry.parent_folder_id === folderId)
-    const documents = docs.filter((item) => item.kind === "standard" && item.folder_id === folderId && item.parent_document_id === parentId)
+    const documents = docs.filter((item) => item.kind === "standard" && item.folder_id === folderId && item.parent_document_id === parentId).sort((a,b)=>a.position-b.position)
     if (!folders.length && !documents.length) return null
     return <ul className="ml-2 border-l border-rule pl-1">
-      {folders.map((entry) => <li key={entry.id}>
-        <div className="flex items-center">
-          <button type="button" onClick={() => setFolder(folder === entry.id ? null : entry.id)} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1.5 text-left text-sm ${folder === entry.id ? "bg-paper font-medium" : "hover:bg-paper"}`}><Folder className="size-4 shrink-0" /><span className="truncate">{entry.name}</span></button>
+      {folders.map((entry) => <li key={entry.id} onDragOver={e=>e.preventDefault()} onDrop={e=>dropRow(e,entry.id)}>
+        <div className="flex items-center">{toggleRow(entry.id)}
+          {editing===entry.id?editTitle(entry.id,entry.name,true):
+          <button type="button" onDoubleClick={()=>setEditing(entry.id)} onClick={() => setFolder(folder === entry.id ? null : entry.id)} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1.5 text-left text-sm ${folder === entry.id ? "bg-paper font-medium" : "hover:bg-paper"}`}><Folder className="size-4 shrink-0" /><span className="truncate">{entry.name}</span></button>}
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={t("Options for {0}", entry.name)}><MoreHorizontal /></Button>} />
             <DropdownMenuContent className="w-44">
@@ -530,18 +609,41 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {tree(entry.id, null)}
+        {!folded.includes(entry.id)&&tree(entry.id, null)}
       </li>)}
       {documents.map((item) => <li key={item.id}>
-        <Link href={addresses.href(item.id)} onClick={() => { setNav(false); setFolder(item.folder_id) }} aria-current={doc?.id === item.id ? "page" : undefined} className="flex min-w-0 items-center gap-1.5 rounded px-2 py-1.5 text-sm hover:bg-paper aria-[current=page]:bg-paper aria-[current=page]:font-medium">
+        <div className="group/entry flex min-w-0 items-center" onContextMenu={event=>{if(!editing){event.preventDefault();setOptions(item.id)}}} onDragOver={e=>e.preventDefault()} onDrop={e=>dropRow(e,folderId,item)}>
+        {docs.some(row=>row.parent_document_id===item.id&&row.kind==="standard")&&toggleRow(item.id)}
+        {editing===item.id?editTitle(item.id,item.title):<Link href={addresses.href(item.id)} draggable
+          onDragStart={event=>event.dataTransfer.setData("application/x-zihuabu",item.id)}
+          onDoubleClick={event=>{event.preventDefault();clearTimeout(clickTimer.current);setEditing(item.id)}}
+          onKeyDown={event=>{if(event.key==="F2")setEditing(item.id)}}
+          onClick={event=>{
+            if(event.metaKey||event.ctrlKey||event.shiftKey)return
+            event.preventDefault()
+            clearTimeout(clickTimer.current)
+            const visit=()=>{setNav(false);setFolder(item.folder_id);router.push(addresses.href(item.id))}
+            if(!event.detail||(event.nativeEvent as PointerEvent).pointerType==="touch") visit()
+            else if(event.detail===1)clickTimer.current=setTimeout(visit,240)
+          }} aria-current={doc?.id === item.id ? "page" : undefined} className="flex min-w-0 items-center gap-1.5 rounded px-2 py-1.5 text-sm hover:bg-paper aria-[current=page]:bg-paper aria-[current=page]:font-medium">
           {item.type === "whiteboard" ? <Workflow className="size-4 shrink-0" /> : <FileText className="size-4 shrink-0" />}<span className="truncate">{item.title}</span>
-        </Link>
-        {tree(null, item.id)}
+        </Link>}
+        {!editing&&<DropdownMenu open={options===item.id} onOpenChange={open=>setOptions(open?item.id:"")}>
+          <DropdownMenuTrigger render={<Button variant="ghost" className="size-6 opacity-60 sm:opacity-0 group-hover/entry:opacity-100 focus:opacity-100" aria-label={t("Options for {0}",item.title)}><MoreHorizontal/></Button>}/>
+          <DropdownMenuContent className="w-48">
+            <DropdownMenuItem onClick={()=>setEditing(item.id)}>{t("Edit name")}</DropdownMenuItem>
+            <DropdownMenuItem onClick={()=>perform(copyRow(item))}>{t("Duplicate document")}</DropdownMenuItem>
+            {!item.parent_object_id&&<DropdownMenuItem onClick={()=>moveDialog({id:item.id,kind:"document",title:item.title,home:item.folder_id})}>{t("Move document to a folder")}</DropdownMenuItem>}
+            <DropdownMenuItem onClick={()=>perform(trashDocument(item))}>{t("Move to trash")}</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>}
+        </div>
+        {!folded.includes(item.id)&&tree(null, item.id)}
       </li>)}
     </ul>
   }
 
-  const title = (compact: boolean) => doc && <DocumentTitle key={doc.id} project={{ ...addresses.project, orgId, projectId: project.id }}
+  const title = (compact: boolean) => doc && <DocumentTitle key={doc.id+doc.title} project={{ ...addresses.project, orgId, projectId: project.id }}
     documentId={doc.id} title={doc.title} editable compact={compact} icon={doc.icon ?? null} />
   const breadcrumb = doc && <DocumentBreadcrumb projectName={project.name} projectIcon={project.icon} trail={trail} current={doc.title} currentIcon={doc.icon} />
   return <>
@@ -561,7 +663,7 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
         <Button onClick={() => {
           if (!move) return
           if (move.kind === "folder") perform(editFolder(move.id, { parent_folder_id: moveTo || null }))
-          else perform(session.patch(move.id, { folder_id: moveTo || null }))
+          else perform(session.patch(move.id, { parent_document_id:null,folder_id: moveTo || null }))
           setMove(null)
         }}>{t("Move")}</Button>
       </DialogContent>
@@ -579,6 +681,8 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     }} />
     <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-rule px-3 py-1.5">
       <Link href="/" className={buttonVariants({ variant: "ghost", size: "sm" })}><ArrowLeft />{t("Projects")}</Link>
+      <Button variant="ghost" size="icon-sm" className="hidden sm:flex" aria-label={t("Toggle directory")} onClick={()=>setHideNav(!hideNav)}><PanelLeft/></Button>
+      <Button variant="ghost" size="icon-sm" className="hidden sm:flex" aria-label={t("Focus mode")} aria-pressed={focusMode} onClick={()=>{setFocusMode(!focusMode);if(document.fullscreenElement)void document.exitFullscreen();else void document.documentElement.requestFullscreen?.().catch(()=>{})}}><Maximize/></Button>
       <Button variant="ghost" size="sm" className="sm:hidden" aria-expanded={nav} onClick={() => setNav(!nav)}>{t("Documents")}</Button>
       <Button variant="ghost" size="sm" className="max-w-[min(12rem,40vw)] overflow-hidden" title={t("Rename project")} onClick={() => {
         const name = window.prompt(t("Project name"), project.name)?.trim().slice(0, 120)
@@ -595,11 +699,14 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
       <Button variant="ghost" size="sm" onClick={() => setStatus("")}>{t("Close")}</Button>
     </div>}
     <div className="relative flex min-h-0 flex-1">
-      <aside className={`${nav ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-64 min-h-0 flex-col border-r border-rule bg-sheet sm:static sm:flex sm:w-56`}>
+      <aside className={`${nav ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-64 min-h-0 flex-col border-r border-rule bg-sheet sm:static ${hideNav||focusMode?"sm:hidden":"sm:flex"} sm:w-56`}>
         <div className="flex flex-wrap items-center gap-1 border-b border-rule p-2">
           <Button size="sm" variant="ghost" onClick={() => void newDocument("whiteboard")}><Plus />{t("Whiteboard")}</Button>
           <Button size="sm" variant="ghost" onClick={() => void newDocument("text")}><Plus />{t("Page")}</Button>
           <Button size="icon-sm" variant="ghost" aria-label={t("New folder")} onClick={() => perform(newFolder())}><FolderPlus /></Button>
+          <Button size="sm" variant="ghost" onClick={()=>void newDocument("whiteboard","plain")}><Plus/>{t("Flowchart")}</Button>
+          <Button size="sm" variant="ghost" onClick={()=>void newDocument("whiteboard","mind")}><Plus/>{t("Mind map")}</Button>
+          <Button size="sm" variant="ghost" onClick={()=>void newDocument("whiteboard","grid")}><Plus/>{t("Data table")}</Button>
         </div>
         <nav className="flex-1 overflow-auto p-2" aria-label={t("Documents")}>{tree(null, null)}
           <Button size="sm" variant="ghost" aria-expanded={trash} className="mt-2" onClick={() => setTrash(!trash)}><Trash2 />{t("Trash")}</Button>
@@ -607,7 +714,7 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
             <p className="px-3 py-2 text-sm text-graphite">{t("Project trash is empty.")}</p>}
           {trash && project.folders.filter((item) => item.deleted).map((item) => <Button key={item.id} variant="ghost" size="sm"
             className="w-full justify-start" onClick={() => perform(editFolder(item.id, { deleted: false }))}><Folder />{t("Restore")} {item.name}</Button>)}
-          {trash && project.documents.filter((item) => item.deleted).map((item) => <Button key={item.id} variant="ghost" size="sm" className="w-full justify-start" onClick={() => { toast.dismiss(item.id); perform(session.patch(item.id, { deleted: false })) }}>{t("Restore")} <span className="truncate">{item.title}</span></Button>)}
+          {trash && project.documents.filter((item) => item.deleted).map((item) => <Button key={item.id} variant="ghost" size="sm" className="w-full justify-start" onClick={() => { toast.dismiss("trash"); perform(session.patch(item.id, { deleted: false })) }}>{t("Restore")} <span className="truncate">{item.title}</span></Button>)}
         </nav>
       </aside>
       <main id="main" className="flex min-h-0 min-w-0 flex-1 flex-col">

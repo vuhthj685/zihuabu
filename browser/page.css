@@ -26,3 +26,15 @@
 @container (max-width: 320px) {
   .canvas-tools { max-width: calc(100% - 78px); }
 }
+.block-body :is(input:not([type=checkbox]),textarea,select,button) {
+  border-radius: 5px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.block-body :is(input,textarea,select) { border: 1px solid var(--rule); background:var(--sheet); }
+.block-body button:not(:disabled) { cursor:pointer; }
+.block-body button[aria-pressed=true], .block-body button:hover:not(:disabled) { background:var(--cobalt); color:white; }
+.block-body button:disabled { opacity:.45; }
+.block-body textarea { resize:none; }
+.block-body :focus-visible { outline:1px solid var(--cobalt); outline-offset:-1px; }
+.react-flow__controls button { min-width:34px; }

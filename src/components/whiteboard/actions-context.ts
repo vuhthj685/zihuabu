@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react"
 
-import type { WbEdge } from "@/lib/whiteboard/schema"
+import type { WbNode, WbEdge } from "@/lib/whiteboard/schema"
 import type { ProjectSource } from "@/lib/github/source"
 
 // How typing a box's name on the canvas ends: kept as it is, or kept and
@@ -15,6 +15,10 @@ export type WhiteboardActions = {
   // Opens the object's document the way its open mode says (R4.7, R4.8).
   openObject: (objectId: string) => void
   toggleExpansion?: (objectId: string) => void
+  patchNode?: (id:string,patch:Partial<WbNode>)=>void
+  addTopic?:(id:string)=>void
+  findTag?:(tag:string)=>void
+  newPage?:(id:string,title:string,type:"text"|"whiteboard")=>Promise<string|undefined>
   patchEdge?: (id: string, patch: Partial<WbEdge>) => void
   // The repository the project was imported from, which a box drawn for one
   // of its folders links to (code-link.ts).

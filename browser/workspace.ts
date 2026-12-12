@@ -1,8 +1,8 @@
 import { Awareness } from "y-protocols/awareness"
-import { applyUpdate, Doc, encodeStateAsUpdate } from "yjs"
+import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
+import { applyUpdate, Doc, encodeStateAsUpdate, XmlText, XmlElement, type XmlFragment } from "yjs"
 
 import { readWhiteboard } from "@/lib/export/whiteboard"
-import { nodesMap, patchYMap } from "@/lib/whiteboard/schema"
 import type { DocumentStore } from "@/lib/documents/store"
 import type { DocProvider } from "@/lib/sync/doc-provider"
 import type { SaveStatus } from "@/lib/sync/supabase-provider"
@@ -11,11 +11,12 @@ import { translateBrowser } from "./browser-language"
 import { imageDataForCanvas } from "./image-data"
 import { uuidV5 } from "@/lib/whiteboard/description-document"
 
-import { get, saveState, transferBoardItems, updateProject, type BrowserDocument, type BrowserProject } from "./database"
+import { get, renameOwned, saveState, transferBoardItems, updateProject, type BrowserDocument, type BrowserProject } from "./database"
 
 const nothingSaved = "This browser could not save the changes."
 
 // Every visible canvas contributes to the same project save indicator.
+const tabId=crypto.randomUUID()
 const saving = new Map<string,Set<BrowserDocumentProvider>>()
 // Keep the latest full snapshot through a failed write, even if the user
 // leaves this canvas. Older completions must never clear a newer draft.
@@ -74,6 +75,7 @@ async function persist(id: string, draft: Draft, channel?: BroadcastChannel | nu
   if (drafts.get(id) === draft) drafts.delete(id)
   if (projectStatus(projectId) === "saved") toast.dismiss("save:" + projectId)
   notifyProject(projectId)
+  window.dispatchEvent(new CustomEvent("text-preview",{detail:id}))
   try { channel?.postMessage("saved") } catch { /* The view was closed during the write. */ }
   window.dispatchEvent(new Event("zihuabu-stored"))
 }
@@ -105,7 +107,7 @@ class BrowserDocumentProvider implements DocProvider {
     const refresh = () => void get<Uint8Array>("states", id).then((state) => {
       if (state && !this.closed) applyUpdate(this.doc, state, "browser-refresh")
     }).catch(() => { toast.error(translateBrowser(nothingSaved)) })
-    if (channel) channel.onmessage = () => toast.info(translateBrowser("Another tab changed this document."), {
+    if (channel) channel.onmessage = event => event.data !== tabId && toast.info(translateBrowser("Another tab changed this document."), {
       id: `different-tab:${id}`,
       action: { label: translateBrowser("Load changes"), onClick: refresh },
     })
@@ -220,6 +222,24 @@ export function workspace(initial: BrowserProject, untitled: string) {
     },
     subscribe,
     listDocuments: () => visibleDocuments(project).filter((doc) => doc.kind === "standard"),
+    async previewText(id){
+      if(!visibleDocuments(project).some(row=>row.id===id&&row.type==="text"))return ""
+      const doc=new Doc()
+      const lines:string[]=[]
+      function visit(part:XmlFragment){
+        for(const child of part.toArray()){
+          if(child instanceof XmlText)lines.push(child.toString().replace(/<[^>]*>/g,""))
+          if(child instanceof XmlElement)visit(child)
+          if(lines.length>12)break
+        }
+      }
+      try{
+        const bytes=await get<Uint8Array>("states",id)
+        if(bytes)applyUpdate(doc,bytes)
+        visit(doc.getXmlFragment(TEXT_FRAGMENT))
+        return lines.join("\n").slice(0,600)
+      }finally{doc.destroy()}
+    },
     async readWhiteboard(id, withImages) {
       if (!visibleDocuments(project).some((row) => row.id === id && row.type === "whiteboard")) return null
       const doc = new Doc()
@@ -244,7 +264,7 @@ export function workspace(initial: BrowserProject, untitled: string) {
         window.dispatchEvent(new CustomEvent("zihuabu-document-edit",{detail:id}))
         if (typeof BroadcastChannel!=="undefined") {
           const channel=new BroadcastChannel("zihuabu-document:"+id)
-          channel.postMessage("saved")
+          channel.postMessage(tabId)
           channel.close()
         }
       }
@@ -256,13 +276,13 @@ export function workspace(initial: BrowserProject, untitled: string) {
       notify()
       return copy.roots
     },
-    async renameChild(parentId, nodeId, previous, title) {
-      const child = project.documents.find((row) => row.type === "whiteboard" && !row.deleted &&
+    async renameChild(parentId, nodeId, _previous, title) {
+      const child = project.documents.find((row) => row.kind === "standard" && !row.deleted &&
         row.parent_document_id === parentId && row.parent_object_id === nodeId)
-      if (!child) return
+      if (!child || child.title === title) return
       await change((value) => ({
         ...value,
-        documents: value.documents.map((row) => row.id === child.id && row.title === previous
+        documents: value.documents.map((row) => row.id === child.id && row.parent_object_id === nodeId && row.parent_document_id === parentId
           ? { ...row, title: title.trim().slice(0, 200) || blankTitle } : row),
       }))
     },
@@ -273,6 +293,7 @@ export function workspace(initial: BrowserProject, untitled: string) {
       if (existing) id = crypto.randomUUID()
       return create({ id, type: "text", kind: "description", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId })
     },
+    createChildPage: (context, objectId, title) => create({ type: "text", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId }),
     createChildWhiteboard: (context, objectId, title) => create({ type: "whiteboard", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId }),
     createInside: (home, type) => create({ type, title: blankTitle, parent_document_id: home.documentId }),
     async trashHeld(whiteboardId, objectIds) {
@@ -305,19 +326,18 @@ export function workspace(initial: BrowserProject, untitled: string) {
       try {
         const row = find(id)
         const next = title.trim().slice(0, 200) || blankTitle
-        if (row?.type === "whiteboard" && row.parent_document_id && row.parent_object_id) {
-          const state = await get<Uint8Array>("states", row.parent_document_id)
-          const doc = new Doc()
-          try {
-            if (state) applyUpdate(doc, state)
-            const node = nodesMap(doc).get(row.parent_object_id)
-            if (node?.get("title") === row.title) {
-              patchYMap(node, { title: next })
-              await saveState(row.parent_document_id, encodeStateAsUpdate(doc))
-            }
-          } finally { doc.destroy() }
+        project = await renameOwned(project.id,id,next)
+        notify()
+        if (row?.parent_document_id) {
+          const board=row.parent_document_id
+          window.dispatchEvent(new CustomEvent("zihuabu-document-edit",{detail:board}))
+          if(typeof BroadcastChannel!=="undefined"){
+            const channel=new BroadcastChannel("zihuabu-document:"+board)
+            channel.postMessage(tabId)
+            channel.close()
+          }
         }
-        await patch(id, { title: next })
+        window.dispatchEvent(new Event("zihuabu-stored"))
         return { ok: true }
       }
       catch { return { error: nothingSaved } }

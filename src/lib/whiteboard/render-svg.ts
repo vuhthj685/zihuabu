@@ -1,3 +1,4 @@
+import {blockText} from "./content"
 import { attachmentFormat } from "./media"
 import { orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
 import { visibleInLayers, type Layer } from "./layers"
@@ -418,8 +419,8 @@ function plainNode(placed: Placed, palette: Palette) {
   const path = node.path ? truncate(node.path, inner, PATH_TEXT.fontSize, true) : null
   const pathRoom = path ? PATH_TEXT.lineHeight + PATH_TEXT.gap : 0
   const lines = clampLines(
-    node.id.startsWith("pin:") ? [] : wrap(node.title || "Untitled", inner, fontSize),
-    linesThatFit(area.height - pathRoom, lineHeight, path ? 2 : PLAIN_TEXT.maxLines),
+    node.id.startsWith("pin:") ? [] : wrap([node.title,...(node.tags??[]),node.block&&blockText(node.block)].filter(Boolean).join(" · ") || "Untitled", inner, fontSize),
+    linesThatFit(area.height - pathRoom, lineHeight, path ? 2 : node.block?30:PLAIN_TEXT.maxLines),
     inner,
     fontSize
   )
@@ -890,7 +891,7 @@ export function renderWhiteboardSvg({
   // its folders links to it, and wears the code mark.
   repository?: ProjectSource | null
 }) {
-  const visible = visibleInLayers(nodes, edges, layers)
+  const visible = visibleInLayers(nodes.filter(node=>!node.concealed), edges, layers)
   nodes = visible.nodes
   edges = visible.edges
   if (!nodes.length)

@@ -97,6 +97,40 @@ export const updateProject = (id: string, change: (project: BrowserProject) => B
     return { ...change(project), modified: Date.now() }
   })
 
+// Rename only the owning card. A reference to the same document may have its own caption.
+export async function renameOwned(projectId:string, id:string, title:string) {
+  const tx = (await open()).transaction(["projects","states"],"readwrite")
+  const projects=tx.objectStore("projects"), states=tx.objectStore("states")
+  const read=projects.get(projectId)
+  let saved!:BrowserProject
+  read.onsuccess=()=>{
+    const project=read.result as BrowserProject | undefined
+    const row=project?.documents.find(item=>item.id===id && !item.deleted)
+    if(!project || !row){tx.abort();return}
+    row.title=title
+    project.modified=Date.now()
+    saved=project
+    projects.put(project,projectId)
+    const board=row.parent_document_id, card=row.parent_object_id
+    if(!board || !card)return
+    const load=states.get(board)
+    load.onsuccess=()=>{
+      if(!load.result)return
+      const doc=new Doc()
+      try{
+        applyUpdate(doc,load.result)
+        const node=nodesMap(doc).get(card)
+        if(node?.get("docId")===id){
+          node.set("title",title)
+          states.put(encodeStateAsUpdate(doc),board)
+        }
+      }catch{tx.abort()}finally{doc.destroy()}
+    }
+  }
+  await committed(tx)
+  return saved
+}
+
 export async function saveState(id: string, value: Uint8Array, projectId?: string) {
   if (!projectId) return update<Uint8Array>("states", id, (previous) => previous ? mergeUpdates([previous, value]) : value)
   const transaction = (await open()).transaction(["states", "projects"], "readwrite")

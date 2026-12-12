@@ -56,6 +56,7 @@ export function WhiteboardTools({
   locked,
   media,
   onAdd,
+  onInsert,
   onUndo,
   onRedo,
   onLock,
@@ -64,6 +65,7 @@ export function WhiteboardTools({
   locked: boolean
   media: boolean
   onAdd: (addition: Addition) => void
+  onInsert?:()=>void
   onUndo: () => void
   onRedo: () => void
   onLock: (locked: boolean) => void
@@ -94,7 +96,7 @@ export function WhiteboardTools({
           />
           <TooltipContent>{translate("Locked, so nothing changes by accident. Click to unlock.")}</TooltipContent>
         </Tooltip>
-      ) : (
+      ) : onInsert ? <Button size="icon" variant="ghost" title={translate("Insert content")} aria-label={translate("Insert content")} onClick={onInsert}><Plus/></Button> : (
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger

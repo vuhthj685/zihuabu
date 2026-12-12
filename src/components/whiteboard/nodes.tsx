@@ -18,6 +18,7 @@ import type { FlowNode, Upload } from "@/lib/whiteboard/use-whiteboard"
 import { cn } from "@/lib/utils"
 
 import { useWhiteboardActions, type NameEnd } from "./actions-context"
+import { ContentBlock } from "./content-block"
 import { WhiteboardIcon } from "./icon"
 
 // One handle per side. The canvas runs in loose connection mode, so every
@@ -271,6 +272,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
   const translate = useTranslations()
 
   const { wb } = data
+  const { patchNode,findTag,addTopic }=useWhiteboardActions()
   const { naming } = useWhiteboardActions()
   const color = COLORS[wb.color]
   const tinted = wb.color !== "default"
@@ -339,7 +341,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
         )}
       </svg>
       {!isPin && <Resizer selected={selected} kind="plain" />}
-      <div
+      {wb.block?<ContentBlock node={wb} heading={naming===id?<NameField id={id} title={wb.title}/>:<span data-name="" className="truncate">{wb.title}</span>}/>:<div
         className="pointer-events-none absolute flex flex-col items-center justify-center gap-0.5"
         style={{
           left: geometry.text.x,
@@ -351,7 +353,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
         {!isPin && (naming === id ? (
           <NameField id={id} title={wb.title} />
         ) : (
-          <span className="line-clamp-3 w-full break-words" style={{ WebkitLineClamp: lines, fontSize: wb.fontSize, textAlign: wb.textAlign,
+          <span data-name="" className="pointer-events-auto line-clamp-3 max-w-full break-words" style={{ WebkitLineClamp: lines, fontSize: wb.fontSize, textAlign: wb.textAlign,
             fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}>
             {wb.title || translate("Untitled")}
           </span>
@@ -366,7 +368,9 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
             {wb.path}
           </span>
         )}
-      </div>
+      </div>}
+      {wb.topic&&addTopic&&(selected||wb.folded)&&<button className="nodrag nopan pointer-events-auto absolute top-1/2 -right-7 z-10 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-cobalt bg-sheet text-cobalt" aria-label={translate(wb.folded?"Toggle branch":"Add subtopic")} onClick={event=>{event.stopPropagation();if(wb.folded)window.dispatchEvent(new CustomEvent("expand-topic",{detail:id}));else addTopic(id)}}>{wb.folded?"…":"+"}</button>}
+      {!!wb.tags?.length&&<div className="nodrag nopan pointer-events-auto absolute -bottom-3 left-1 flex max-w-full gap-1 overflow-auto">{wb.tags.map(tag=><button key={tag} className="rounded-full bg-cobalt px-2 py-0.5 text-[10px] whitespace-nowrap text-white" title={translate("Click to search, right-click to remove")} onClick={()=>findTag?.(tag)} onContextMenu={e=>{e.preventDefault();e.stopPropagation();patchNode?.(id,{tags:wb.tags?.filter(v=>v!==tag)})}}>{tag}</button>)}</div>}
       {!!wb.attachments?.length && <span className="absolute right-1 bottom-0.5 rounded bg-sheet px-1 text-[10px] text-cobalt" aria-label={translate("Attachments")}>↗ {wb.attachments.length}</span>}
       <Corner wb={wb} at={geometry.badge} />
       <Handles visible={selected} anchors={geometry.anchors} />

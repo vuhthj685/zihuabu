@@ -1,4 +1,5 @@
 import * as Y from "yjs"
+import { readExtras, type Block } from "./content"
 import { browserEdition } from "@/lib/edition"
 
 import { parseCodeUrl } from "./code-link"
@@ -28,6 +29,15 @@ export type WbNode = {
   width: number | null
   height: number | null
   parentId: string | null
+  summary?:string
+  boundary?:boolean
+  topic?:string
+  folded?:boolean
+  skipped?:boolean
+  concealed?:boolean
+  layout?:string
+  tags?:string[]
+  block?:Block
   expanded?: boolean
   expandedWidth?: number
   expandedHeight?: number
@@ -83,6 +93,7 @@ export type WbNode = {
 }
 
 export type WbEdge = {
+  branch?:boolean
   id: string
   source: string
   target: string
@@ -208,6 +219,7 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     width: numberOrNull(map, "width"),
     height: numberOrNull(map, "height"),
     parentId: textOrNull(map, "parentId"),
+    ...(browserEdition ? readExtras(key=>map.get(key)) : {}),
     ...(numberOrNull(map, "expandedWidth") ? { expandedWidth: Math.min(16000, number(map,"expandedWidth",320)) } : {}),
     ...(numberOrNull(map, "expandedHeight") ? { expandedHeight: Math.min(16000, number(map,"expandedHeight",168)) } : {}),
     ...(map.get("expanded") === true ? { expanded: true } : {}),
@@ -276,6 +288,7 @@ export function readEdge(id: string, map: Y.Map<unknown>): WbEdge {
   const points = map.get("points")
   return {
     id,
+    ...(map.get("branch") === true ? {branch:true}:{}),
     source: text(map, "source"),
     target: text(map, "target"),
     sourceHandle: textOrNull(map, "sourceHandle"),

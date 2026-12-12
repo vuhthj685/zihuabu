@@ -158,7 +158,7 @@ export function Inspector({
       {onNext && <div className="flex border-t border-rule px-4 py-2">
         <Button variant="outline" size="sm" onClick={onNext}><ArrowRight />{translate("Add connected node")}</Button>
       </div>}
-      {browserEdition && isNode && <NodeAttachments key={selection.node.id} node={selection.node} editable={editable} context={context} patch={onNode}/>}
+      {browserEdition && isNode && <NodeAttachments key={"files:"+selection.node.id} node={selection.node} editable={editable} context={context} patch={onNode}/>}
       {isNode ? (
         <ObjectDocument
           key={selection.node.id}
@@ -886,7 +886,7 @@ function NodeAttachments({
     }
   }
   return (
-    <section className="grid gap-2 border-t border-rule p-4 text-sm">
+    <section data-attachments="" className="grid gap-2 border-t border-rule p-4 text-sm">
       {node.kind === "plain" && (
         <details open={!!node.description} className="text-graphite">
           <summary className="cursor-pointer text-xs">{t("Speaker notes")}</summary>

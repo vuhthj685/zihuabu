@@ -37,6 +37,14 @@ export function transferObjects(parent: Doc, child: Doc, request: TransferReques
     if (!original || id === frame || target.has(id) || boundaryIdentity(id) || locked.has(String(original.get("layer")))) return fail()
     const fields = original.toJSON()
     if (fields.parentId || !Number.isFinite(p.x) || !Number.isFinite(p.y)) fail()
+    if(fields.topic && fields.topic!=="@"&&!moved.has(fields.topic)){
+      if(request.create&&!target.has(fields.topic)){
+        const container=source.get(frame)
+        if(container)patchYMap(container,{topic:fields.topic,color:fields.color})
+      }
+      fields.topic="@"
+      fields.skipped=fields.concealed=false
+    }
     if (fields.mediaPath) fields.mediaPath = copy(fields.mediaPath)
     if (Array.isArray(fields.attachments)) fields.attachments = fields.attachments.map((file) => ({ ...file, path: copy(file.path) }))
     target.set(id, toYMap({ ...fields, ...p, layer: null }))

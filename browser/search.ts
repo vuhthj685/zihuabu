@@ -8,7 +8,7 @@ import { get, listProjects, saveState, updateProject, type BrowserDocument } fro
 import { visibleDocuments } from "./workspace"
 
 export type MatchOptions = { exactCase: boolean; whole: boolean }
-type Field = "title" | "description" | "label" | "layer" | "paragraph" | "document"
+type Field = "tags" | "title" | "description" | "label" | "layer" | "paragraph" | "document"
 export type SearchHit = { project: string; document: string; path: string; field: Field; object: string; value: string }
 
 function expression(needle: string, { exactCase, whole }: MatchOptions) {
@@ -65,6 +65,8 @@ export async function findInProjects(projectId: string | null, needle: string, o
         if (row.type === "whiteboard") {
           for (const [id, node] of nodesMap(doc)) {
             add("title", id, node.get("title"))
+            const tags=node.get("tags")
+            if(Array.isArray(tags))add("tags",id,tags.join(" "))
             add("description", id, node.get("description"))
           }
           for (const [id, edge] of edgesMap(doc)) add("label", id, edge.get("label"))

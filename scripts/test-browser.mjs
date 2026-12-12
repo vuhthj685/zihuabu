@@ -1,3 +1,4 @@
+import {testWorkspace} from "./test-workspace.mjs"
 import assert from "node:assert/strict"
 import { strToU8, zipSync } from "fflate"
 import { createServer } from "node:http"
@@ -114,6 +115,8 @@ try {
     await expect.poll(async () => (await xy(node("需求核对完毕")))[0] === (await xy(node("核算成本")))[0]).toBe(true)
     await fit()
     await node("核算成本").click()
+    await expect(page.locator("[data-object-settings]")).toHaveCount(0)
+    await button("属性设置").click()
     const attachment = page.getByLabel("添加附件", { exact: true })
     await attachment.setInputFiles([
       { name: "工时.txt", mimeType: "text/plain", buffer: Buffer.from("生产工时") },
@@ -143,6 +146,8 @@ try {
     await expect(node("核算成本")).toBeVisible()
     await fit()
     await node("核算成本").click()
+    await expect(page.locator("[data-object-settings]")).toHaveCount(0)
+    await button("属性设置").click()
     await expect(page.getByText("样板.xyz", { exact: true })).toBeVisible()
     console.log("PASS: failed transfer rolled back")
     page.once("dialog", (d) => d.accept("成本明细"))
@@ -152,6 +157,8 @@ try {
     await expect(node("核算成本")).toBeVisible()
     await fit()
     await node("核算成本").click()
+    await expect(page.locator("[data-object-settings]")).toHaveCount(0)
+    await button("属性设置").click()
     await expect(page.getByText("样板.xyz", { exact: true })).toBeVisible()
     await button("排版").click()
     await button("移到上一级").click()
@@ -176,6 +183,7 @@ try {
     await expect(other.getByText("制作报价", { exact: true }).first()).toBeVisible()
     await button("打开子画布", other.locator(".react-flow__node").filter({ hasText: "制作报价" })).click()
     await other.locator(".react-flow__node").filter({ hasText: "核算成本" }).click()
+    await button("属性设置",other).click()
     const restored = other.waitForEvent("download")
     await other.getByRole("link", { name: "样板.xyz" }).click()
     assert.deepEqual(await readFile(await (await restored).path()), Buffer.from([11, 28, 31]))
@@ -286,6 +294,8 @@ try {
     await fieldOnCanvas.fill("发货")
     await fieldOnCanvas.press("Enter")
     await expect(fresh.locator(".react-flow__edge")).toHaveCount(2)
+    await expect(fresh.locator("[data-object-settings]")).toHaveCount(0)
+    await click("属性设置")
     const last = fresh.locator(".react-flow__node").filter({ hasText: "发货" })
     await expect.poll(async () => {
       const box = await last.boundingBox()
@@ -401,6 +411,7 @@ try {
     console.log("PASS: stale delete protection, unavailable preferences, read retry")
     console.log("PASS: invalid ZIP recovery, new device, narrow toolbar, undo canvas and project trash")
   }
+  if(!process.env.ONLY_BENCH||process.env.WORKSPACE_ONLY)await testWorkspace(browser,url,errors)
   if (process.env.BENCH) {
     const count = Number(process.env.BENCH)
     page.setDefaultTimeout(30000)
@@ -471,7 +482,7 @@ try {
     assert.notDeepEqual(await xy(target), before)
   }
   assert.deepEqual(errors, [])
-  console.log(process.env.ONLY_BENCH ? "PASS: large canvas drag" : "PASS: drag, undo, redo, reload, rename, SVG, drill in")
+  console.log(process.env.WORKSPACE_ONLY?"PASS: workspace tests":process.env.ONLY_BENCH ? "PASS: large canvas drag" : "PASS: drag, undo, redo, reload, rename, SVG, drill in")
 } finally {
   await browser.close()
   server.close()

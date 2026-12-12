@@ -30,7 +30,7 @@ export function collectClip(sources: ClipSource[], edges: WbEdge[], selectedIds:
   while (grew) {
     grew = false
     for (const { wb } of sources)
-      if (!copied.has(wb.id) && wb.parentId !== null && copied.has(wb.parentId)) {
+      if (!copied.has(wb.id) && ((wb.parentId !== null && copied.has(wb.parentId)) || (wb.topic && copied.has(wb.topic)))) {
         copied.add(wb.id)
         grew = true
       }

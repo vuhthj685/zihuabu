@@ -14,6 +14,12 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
 }) {
   const t = useTranslations()
   const [query, setQuery] = useState("")
+  useEffect(()=>{
+    if(!projectId)return
+    const tag=(e:Event)=>setQuery((e as CustomEvent<string>).detail)
+    window.addEventListener("find-tag",tag)
+    return ()=>window.removeEventListener("find-tag",tag)
+  },[projectId])
   const [replacement, setReplacement] = useState("")
   const [replace, setReplace] = useState(false)
   const [all, setAll] = useState(!projectId)
@@ -51,7 +57,7 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
     setBusy(true)
     setError(false)
     try {
-      undo.current = await replaceHits(items, query, { exactCase, whole }, replacement, first)
+      undo.current = await replaceHits(items.filter(hit=>hit.field!=="tags"), query, { exactCase, whole }, replacement, first)
       setCanUndo(true)
       await reload?.()
       setRequest((n) => n + 1)
@@ -99,7 +105,7 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
             <span className="block truncate text-xs text-graphite">{hit.path}</span>
             <span className="block truncate font-medium">{hit.value}</span>
           </button>
-          {replace && !all ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void apply([hits[index]], true)}>{t("Replace")}</Button>
+          {replace && !all && hit.field!=="tags" ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void apply([hits[index]], true)}>{t("Replace")}</Button>
             : <ArrowUpRight className="mr-1 size-4 text-graphite" />}
         </li>)}
       </ul>

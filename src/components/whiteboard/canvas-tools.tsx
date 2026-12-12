@@ -69,7 +69,7 @@ export function DrawingSurface({ mode, color, width, add, draw, erase, lasso }: 
         pointer.current = null
         setPreview("")
         if (mode === "eraser") erase([...erased.current])
-        else if (points.current.length >= (mode === "lasso" ? 3 : 2)) {
+        else if (mode==="shape" || points.current.length >= (mode === "lasso" ? 3 : 2)) {
           const path = points.current.map((point) => flow.screenToFlowPosition(point, { snapToGrid: false }))
           if (mode === "shape") draw(path[0], path.at(-1)!)
           else if (mode === "lasso") lasso(path)

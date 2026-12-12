@@ -139,6 +139,9 @@ export function restoreDocumentState(state: Uint8Array, row: { type: "text" | "w
             const path = typeof file === "string" && links.filePaths.get(file)
             if (document) object.set("docId", document)
             if (path) object.set("mediaPath", path)
+            const block=object.get("block") as {kind?:string;rows?:{page?:string}[]}|undefined
+            if(block?.kind==="records" && Array.isArray(block.rows))
+              object.set("block",{...block,rows:block.rows.map(item=>item?.page?{...item,page:links.documentIds.get(item.page)??""}:item)})
             const files=object.get("attachments")
             if (Array.isArray(files)) object.set("attachments",files.flatMap(item=>{
               const mapped=links.filePaths.get(item?.path)

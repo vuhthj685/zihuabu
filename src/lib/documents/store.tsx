@@ -45,12 +45,14 @@ export type DocumentStore = {
   // nobody; a page is refreshed instead.
   subscribe?: (listener: () => void) => () => void
   listDocuments?: () => { id: string; title: string; type: DocumentType }[]
+  previewText?:(id:string)=>Promise<string>
   readWhiteboard?: (id: string, withImages?: boolean) => Promise<(WhiteboardContents & { mediaUrls?: Map<string, string> }) | null>
   parentsOf?: (id: string) => BoardParent[]
   transfer?: (request: import("@/lib/whiteboard/transfer").TransferRequest) => Promise<void>
   copyBranches?: (boardId: string, objectIds: Map<string, string>) => Promise<Map<string, string>>
   renameChild?: (parentId: string, nodeId: string, previous: string, title: string) => Promise<void>
   createDescription(context: WhiteboardContext, objectId: string, title: string): Promise<Created>
+  createChildPage?(context: WhiteboardContext, objectId: string, title: string): Promise<Created>
   createChildWhiteboard(context: WhiteboardContext, objectId: string, title: string): Promise<Created>
   // A page or whiteboard whose home is a page (R1.6).
   createInside(home: { orgId: string; projectId: string; documentId: string }, type: DocumentType): Promise<Created>

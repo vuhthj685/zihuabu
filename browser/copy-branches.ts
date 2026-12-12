@@ -7,7 +7,7 @@ import { nodesMap, edgesMap, toYMap } from "@/lib/whiteboard/schema"
 
 import { addBranch, filesUnder, get, orgId, readFile, type BrowserDocument, type BrowserProject } from "./database"
 
-export async function copyBranches(project: BrowserProject, boardId: string, objectIds: Map<string, string>) {
+export async function copyBranches(project: BrowserProject, boardId: string, objectIds: Map<string, string>, copy?:{row:BrowserDocument;title:string}) {
   const rows: BrowserDocument[] = []
   const roots = new Map<string, string>()
   const documentIds = new Map<string, string>()
@@ -18,14 +18,17 @@ export async function copyBranches(project: BrowserProject, boardId: string, obj
     family.push(row)
     byParent.set(row.parent_document_id, family)
   }
-  function add(row: BrowserDocument, parentId: string, objectId: string | null) {
+  function add(row: BrowserDocument, parentId: string|null, objectId: string | null) {
     if (documentIds.has(row.id)) return
     const id = crypto.randomUUID()
     documentIds.set(row.id, id)
     rows.push({ ...row, id, parent_document_id: parentId, parent_object_id: objectId, folder_id: null, position: Date.now() + rows.length })
     for (const child of byParent.get(row.id) ?? []) add(child, id, child.parent_object_id)
   }
-  for (const row of byParent.get(boardId) ?? []) {
+  if(copy) {
+    add({...copy.row,title:copy.title},null,null)
+    roots.set(boardId,documentIds.get(boardId)!)
+  }else for (const row of byParent.get(boardId) ?? []) {
     const objectId = row.parent_object_id && objectIds.get(row.parent_object_id)
     if (!objectId) continue
     add(row, boardId, objectId)

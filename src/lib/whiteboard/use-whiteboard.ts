@@ -359,7 +359,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   )
 
   const addNode = useCallback(
-    (kind: NodeKind, center: { x: number; y: number }, options?: { width?: number; height?: number; title?: string; fontSize?: number }) => {
+    (kind: NodeKind, center: { x: number; y: number }, options?: { width?: number; height?: number; title?: string; fontSize?: number; shape?: WbNode["shape"] }) => {
       const id = crypto.randomUUID()
       const size = { ...DEFAULT_SIZE[kind], ...(options?.width && { width: options.width }), ...(options?.height && { height: options.height }) }
       transact(() =>
@@ -373,6 +373,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
             width: size.width,
             height: size.height,
             title: options?.title || (kind === "group" ? "Group" : kind === "text" ? "Heading" : "Box"),
+            ...(options?.shape && { shape: options.shape }),
             ...(options?.fontSize && { fontSize: options.fontSize }),
             description: "",
             color: "default",
@@ -489,7 +490,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
             ids.get(id)!,
             // Links are not duplicated: a document has one home (R1.4). A
             // copied picture shows the same stored file as the original.
-            toYMap({ ...fields, mediaType: null, docId: null, docType: null, parentId })
+            toYMap({ ...fields, topic:fields.topic?(ids.get(fields.topic)??"@"):undefined, mediaType: null, docId: fields.block?.kind==="sync"?node.docId:null, docType: fields.block?.kind==="sync"?"text":null, parentId })
           )
         }
         for (const edge of copiedEdges) {

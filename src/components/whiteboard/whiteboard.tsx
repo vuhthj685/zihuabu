@@ -8,7 +8,7 @@ import {
   BackgroundVariant,
   ConnectionMode,
   Controls,
-  MiniMap,
+  MiniMap, useStore,
   Panel,
   ReactFlow,
   ReactFlowProvider,
@@ -67,6 +67,12 @@ import { DrawingSurface, InkNode, insideLasso, LayerPanel } from "./canvas-tools
 import { Cursors } from "./cursors"
 import { edgeTypes } from "./edge"
 import { HintBar, isModKey, KEYS, type HintState } from "./hint-bar"
+import { freeSpot } from "@/lib/whiteboard/content"
+import { editTopics,topicFields,structures,type TopicCommand } from "@/lib/whiteboard/topics"
+import { NODE_SHAPES, SHAPE_LABELS } from "@/lib/whiteboard/shapes"
+import { Settings2, Tag, Paperclip, Palette, ChevronDown, GitBranch, Shapes } from "lucide-react"
+import { InsertMenu,items,ToolRing,type Item,type Point,type Popup,type ToolKey } from "./quick-tools"
+import { useCanvasZoom, ZoomReadout } from "./canvas-zoom"
 import { Inspector } from "./inspector"
 import { mediaOnClipboard } from "./media-release"
 import { nodeTypes } from "./nodes"
@@ -185,6 +191,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const mediaAt = useRef<{ x: number; y: number } | null>(null)
   // True while files are being dragged over the canvas.
   const [dropping, setDropping] = useState(false)
+  const [inspectorFor, setInspectorFor] = useState<string | null>(null)
   const [dismissed, setDismissed] = useState<string | null>(null)
   // Mermaid pasted here, waiting for the person to say it should be drawn.
   const [pastedMermaid, setPastedMermaid] = useState<string | null>(null)
@@ -199,7 +206,22 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const [mapOpen, setMapOpen] = useState(false)
   const [pinMode, setPinMode] = useState(false)
   const [shapeToDraw, setShapeToDraw] = useState<NodeKind | null>(null)
-  const [ring, setRing] = useState<{ x: number; y: number } | null>(null)
+  const [ring, setRing] = useState<Popup|null>(null)
+  const [menu,setMenu]=useState<(Point&{at:Point|null})|null>(null)
+  const [palette,setPalette]=useState<"color"|"shape"|"more"|null>(null)
+  const [outline,setOutline]=useState<WbNode["shape"]>("rectangle")
+  const [panning,setPanning]=useState(false)
+  const [connecting,setConnecting]=useState<string|null>(null)
+  const branchDrag=useRef<{id:string;start:Point;positions:Map<string,Point>}|null>(null)
+  const hold=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
+  const heldAt=useRef<Point|null>(null)
+  const cancelHold=useCallback(()=>{clearTimeout(hold.current);heldAt.current=null},[])
+  useEffect(()=>{
+    window.addEventListener("pointerup",cancelHold,true)
+    window.addEventListener("pointercancel",cancelHold,true)
+    window.addEventListener("blur",cancelHold)
+    return ()=>{cancelHold();window.removeEventListener("pointerup",cancelHold,true);window.removeEventListener("pointercancel",cancelHold,true);window.removeEventListener("blur",cancelHold)}
+  },[cancelHold])
   const gesture = useRef<{ time: number; points: { x: number; y: number }[] } | null>(null)
   const lastTap = useRef(0)
   const [layersOpen, setLayersOpen] = useState(false)
@@ -292,12 +314,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       }
     }
     const ids = new Set(visible.edges.map(({ id }) => id))
-    const visibleEdges = nested.scene ? nested.edges : nested.edges.filter(({ id }) => ids.has(id))
+    const visibleEdges = nested.edges.filter(edge=>(nested.scene || ids.has(edge.id))&&!byId.get(edge.source)?.data.wb.concealed&&!byId.get(edge.target)?.data.wb.concealed)
     const layers=new Map(wb.layers.map(l=>[l.id,l]))
     const lanes = parallelOffsets(visibleEdges, (edge) => edge, ({ data }) => data?.wb.shape === "step" && !data.wb.points?.length)
     return visibleEdges.map((edge) => {
       const layer=layers.get(edge.data?.wb.layer??"")
       if(layer) edge={...edge,style:{...edge.style,opacity:layer.opacity},...(layer.locked?{selected:false,reconnectable:false,selectable:false}:{})}
+      if(edge.data?.wb.branch) edge={...edge,selectable:false,reconnectable:false}
       const source = byId.get(edge.source)
       const target = byId.get(edge.target)
       if (!source || !target || !edge.data) return edge
@@ -308,7 +331,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     })
   }, [nested.nodes, nested.edges, nested.scene, visible.edges,wb.layers])
 
-  const selectedNodes = useMemo(() => nested.nodes.filter((node) => node.selected), [nested.nodes])
+  const displayed=useMemo(()=>nested.nodes.map(n=>n.data.wb.concealed?{...n,hidden:true,selected:false}:n),[nested.nodes])
+  const selectedNodes = useMemo(() => displayed.filter((node) => node.selected), [displayed])
   const selectedEdges = useMemo(() => edges.filter((edge) => edge.selected), [edges])
 
   const [toolsOpen, setToolsOpen] = useState(false)
@@ -446,7 +470,9 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   // Opening the inspector reduces the usable canvas. Keep the selected
   // shape visible without changing its coordinates or zoom.
-  const inspecting = selectedId !== dismissed && !naming && selectedNodes.length === 1 ? selectedId : null
+  useCanvasZoom(wrapper, browser, motion === "full")
+  const panelOpen = (browser ? !!selectedId && inspectorFor === selectedId : selectedId !== dismissed) && !naming
+  const inspecting = panelOpen && selectedNodes.length === 1 ? selectedId : null
   const adjusting = useRef(false)
   const lastDrop = useRef(-Infinity)
   useEffect(() => {
@@ -492,9 +518,11 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // Closing the panel lasts until the selection moves off that object.
   const onSelectionChange = useCallback(
     ({ nodes, edges }: { nodes: FlowNode[]; edges: FlowEdge[] }) => {
+      setInspectorFor(current => nodes.length + edges.length === 1 && (nodes[0]?.id ?? edges[0]?.id) === current ? current : null)
       setDismissed((current) =>
         current && [...nodes, ...edges].some((item) => item.id === current) ? current : null
       )
+      setPalette(null)
       const has = nodes.length + edges.length > 0
       if (has && !hadSelection.current)
         setSelections((count) => {
@@ -526,12 +554,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       }
       if (object.openMode === "modal") return setPeek(object.docId)
       setDismissed(null)
+      setInspectorFor(objectId)
       if (nested.child(objectId)) nested.select(objectId)
       else nested.clear()
       wb.setNodes((nodes) => nodes.map((node) => ({ ...node, selected: node.id === objectId })))
       wb.setEdges((edges) => edges.map((edge) => ({ ...edge, selected: edge.id === objectId })))
     },
-    [wb, router, context, addresses, nested]
+    [wb, router, context, addresses, nested, setPeek, setInspectorFor, setDismissed]
   )
   // Typing a name on the canvas (nodes.tsx, NameField).
   const updateNode = nested.patchNode
@@ -539,17 +568,6 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // The latest version of what ending a name does, which needs this
   // render's nodes, behind one function the nodes can hold on to.
   const endNaming = useRef<(nodeId: string, end: NameEnd) => void>(() => {})
-  useEffect(() => {
-    endNaming.current = (nodeId, end) => {
-      setNaming(null)
-      const fresh = drawn.current === nodeId
-      drawn.current = null
-      if (end === "cancel" && fresh) {
-        if (nested.child(nodeId)) nested.remove([nodeId])
-        else wb.removeObjects([nodeId])
-      } else if (end === "right" || end === "below") drawNext(end, nodeId)
-    }
-  })
   const finishNaming = useCallback((nodeId: string, end: NameEnd) => endNaming.current(nodeId, end), [])
   const toggleExpansion = useCallback((id: string) => {
     const node = nested.nodes.find((item) => item.id === id)?.data.wb
@@ -560,11 +578,167 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const canExpand = !!documents.readWhiteboard && canEdit
   // Pointer motion should only repaint the moving nodes and their edges.
   // Keep the event handlers fresh without invalidating every context consumer.
-  const handlers=useRef({openObject,rename,toggleExpansion,patchEdge:nested.patchEdge})
-  useLayoutEffect(()=>{handlers.current={openObject,rename,toggleExpansion,patchEdge:nested.patchEdge}})
+  function focusNew(id:string, board?:string) {
+    selectOnly(board?[]:[id])
+    if(board)nested.select(id)
+    else nested.clear()
+    setNaming(id)
+  }
+  function topic(id:string,action:TopicCommand,target=""){
+    const owner=nested.child(id)
+    const key=owner?.original??id
+    const board=owner?.board??context.whiteboardId
+    if(!canEdit)return
+    if(action==="hide")select(false)
+    layoutRequested.current=true
+    nested.modify(board,doc=>{
+      const created=editTopics(doc,key,action,translate(action==="sub"?"Subtopic":"Branch topic"),target)
+      if(created) focusNew(owner?id.slice(0,id.lastIndexOf("/")+1)+created:created,owner?.board)
+    })
+  }
+  async function newPage(id:string,title:string,type:"text"|"whiteboard"){
+    if(!canEdit)return
+    const home=nested.child(id)?.board??context.whiteboardId
+    const result=await documents.createInside({...context,documentId:home},type)
+    if("error" in result){toast.error(translate(result.error));return}
+    const rename=await documents.rename({...addresses.project,orgId:context.orgId,projectId:context.projectId},result.id,title)
+    if("error" in rename)toast.error(translate(rename.error))
+    return result.id
+  }
+  function popupAt(at:Point,width:number,height:number){
+    const b=wrapper.current!.getBoundingClientRect()
+    return {x:Math.max(0,Math.min(at.x-b.left,b.width-width)),y:Math.max(0,Math.min(at.y-b.top,b.height-height))}
+  }
+  function showRing(at:Point,node?:string,held=false){
+    if(!canEdit||!browser)return
+    const p=popupAt({x:at.x-120,y:at.y-120},240,240)
+    if(node){
+      if(nested.child(node)){selectOnly([]);nested.select(node)}
+      else {nested.clear();selectOnly([node])}
+    }
+    setRing({x:p.x+120,y:p.y+120,node,held})
+    setToolsOpen(false);setMenu(null);setDrawing(null);setShapeToDraw(null);setInspectorFor(null)
+  }
+  function showMenu(at:Point|null){
+    if(!canEdit||!browser)return
+    const b=wrapper.current!.getBoundingClientRect()
+    setMenu({at,...popupAt(at??{x:b.right-254,y:b.top+60},246,428)})
+    setRing(null);setDrawing(null);setShapeToDraw(null);setToolsOpen(false)
+  }
+  function placeItem(k:Item,at:Point|null,custom?:Partial<WbNode>){
+    if(!canEdit)return
+    setMenu(null)
+    if(k==="media"||k==="image")return addition("media",at)
+    if(k==="group"||k==="text"||k==="plain")return add(k,at)
+    const spot=at?flow.screenToFlowPosition(at):nextSpot()
+    const frame=at?frameAt(spot):undefined
+    const board=frame?.frame.board??context.whiteboardId
+    const key=crypto.randomUUID(),id=frame?frame.id+"/"+key:key
+    const title=translate(items[k][0])
+    let fields:Partial<WbNode>={kind:"plain",width:240,height:114,title}
+    if(k==="mind") fields={...fields,...topicFields(translate("Central topic"))} as Partial<WbNode>
+    else if(k==="tag")fields={...fields,width:112,height:38,color:"green",shape:"rounded"}
+    else if(k==="template"){
+      const value=localStorage.getItem("canvas-block-template")
+      if(!value)return toast.info(translate("Select a card and save it as a template first."))
+      fields={...fields,...JSON.parse(value)}
+    }
+    else if(k==="page"||k==="board")fields={...fields,width:180,height:66}
+    else if(k==="grid"||k==="kanban"||k==="gantt"||k==="gallery"||k==="calendar")
+      fields={...fields,width:680,height:372,block:{kind:"records",view:k,rows:[],fields:[]}}
+    else if(k==="table") fields={...fields,width:440,height:222,block:{kind:k,cells:Array.from({length:3},()=>["","",""])}}
+    else if(k==="columns")fields={...fields,width:400,height:176,block:{kind:k,cells:[["",""]]}}
+    else if(k==="highlight")fields={...fields,color:"yellow",width:280,height:138,block:{kind:k}}
+    else fields={...fields,width:296,height:k==="button"?96:142,block:{kind:k}}
+    fields={...fields,...custom}
+    const width=Number(fields.width),height=Number(fields.height)
+    if(!at){
+      const occupied=wb.nodes.filter(n=>!n.parentId&&!n.hidden).map(n=>({
+        ...n.position,width:n.measured?.width??n.data.wb.width??160,height:n.measured?.height??n.data.wb.height??60
+      }))
+      Object.assign(spot,freeSpot(spot,width,height,occupied))
+    }
+    nested.modify(board,doc=>nodesMap(doc).set(key,toYMap({...fields,layer:frame?undefined:wb.layer,
+      x:spot.x-(frame?.x??0)-Number(fields.width)/2,y:spot.y-(frame?.y??0)-Number(fields.height)/2})))
+    if(!frame && (!at||fields.block))bringIntoView(id,{x:spot.x-width/2,y:spot.y-height/2},{width,height},true)
+    if(k==="mind"||k==="tag")focusNew(id,frame?.id)
+    else if(frame){selectOnly([]);nested.select(id)}
+    else{nested.clear();selectOnly([key])}
+    if(k==="board")void createBoard(key,board,title)
+    if(k==="page"&&documents.createChildPage)void documents.createChildPage({...context,whiteboardId:board},key,title).then(result=>{
+      if("error" in result){toast.error(translate(result.error));return}
+      nested.modify(board,doc=>{
+        const node=nodesMap(doc).get(key)
+        if(node)patchYMap(node,{docId:result.id,docType:"text",openMode:"modal"})
+      })
+    })
+    else if(k==="sync")void newPage(id,title,"text").then(docId=>{
+      if(docId)nested.modify(board,doc=>{
+        const node=nodesMap(doc).get(key)
+        if(node)patchYMap(node,{docId,docType:"text",openMode:"modal"})
+      })
+    })
+  }
+  async function createBoard(key:string,board:string,title:string){
+    const result=await documents.createChildWhiteboard({...context,whiteboardId:board},key,title)
+    if("error" in result){toast.error(translate(result.error));return}
+    nested.modify(board,doc=>{
+      const n=nodesMap(doc).get(key)
+      if(n)patchYMap(n,{docId:result.id,docType:"whiteboard",openMode:"navigate"})
+    })
+  }
+  function chooseTool(k:ToolKey){
+    if(!canEdit)return
+    const id=ring?.node??selectedId
+    const n=nested.nodes.find(n=>n.id===id)?.data.wb
+    const bounds=wrapper.current!.getBoundingClientRect()
+    const at=ring?{x:ring.x+bounds.left,y:ring.y+bounds.top}:null
+    setRing(null);setDrawing(null);setShapeToDraw(null);setPinMode(false);setPanning(k==="pan")
+    setConnecting(k==="connect"?"":null)
+    if(k==="more")return showMenu(at)
+    if(k==="select")return select(false)
+    if(k==="pen"||k==="lasso"||k==="eraser")return setDrawing(k)
+    if(k==="rectangle"||k==="ellipse"||k==="diamond"||k==="text"){
+      setOutline(k==="text"?"rectangle":k)
+      return setShapeToDraw(k==="text"?"text":"plain")
+    }
+    if(!id)return
+    if(k==="settings"||k==="file"){
+      setInspectorFor(id)
+      if(k==="file")requestAnimationFrame(()=>root.current?.querySelector<HTMLElement>("[data-attachments]")?.scrollIntoView({block:"nearest"}))
+    }
+    if(!n)return
+    if(k==="rename"){if(n.kind==="plain"||n.kind==="text")setNaming(id);else setInspectorFor(id)}
+    if(k==="copy")duplicate()
+    if(k==="child"){
+      const owner=nested.child(id)
+      if(n.docId)openObject(id)
+      else void createBoard(owner?.original??id,owner?.board??context.whiteboardId,n.title)
+    }
+    if(k==="color"||k==="shape")setPalette(old=>old===k?null:k)
+    if(k==="tag"){
+      const tag=window.prompt(translate("Tag name"))?.trim().slice(0,80)
+      if(tag)nested.patchNode(id,{tags:[...new Set([...(n.tags??[]),tag])].slice(0,32)})
+    }
+    if(k==="sub"||k==="peer"||k==="parent"||k==="fold")topic(id,k)
+  }
+  function saveTemplate(n:WbNode){
+    const {title,width,height,shape,color,block,tags}=n
+    try{
+      localStorage.setItem("canvas-block-template",JSON.stringify({title,width:width??200,height:height??80,shape,color,tags,block:block?.kind==="sync"?undefined:block?.kind==="records"?{...block,rows:[]}:block}))
+      toast.success(translate("Template saved."))
+    }catch{toast.error(translate("This browser could not save the changes."))}
+  }
+
+  const handlers=useRef({openObject,rename,toggleExpansion,patchEdge:nested.patchEdge,patchNode:nested.patchNode,topic,newPage})
+  useLayoutEffect(()=>{handlers.current={openObject,rename,toggleExpansion,patchEdge:nested.patchEdge,patchNode:nested.patchNode,topic,newPage}})
   const actions = useMemo<import("./actions-context").WhiteboardActions>(
     () => ({
       repository,naming,finishNaming,pendingLinks,
+      patchNode:canExpand?(id,patch)=>handlers.current.patchNode(id,patch):undefined,
+      addTopic:canExpand?id=>handlers.current.topic(id,"sub"):undefined,
+      findTag:tag=>window.dispatchEvent(new CustomEvent("find-tag",{detail:tag})),
+      newPage:canExpand?(id,title,type)=>handlers.current.newPage(id,title,type):undefined,
       openObject:id=>handlers.current.openObject(id),
       rename:(id,title)=>handlers.current.rename(id,title),
       toggleExpansion:canExpand?id=>handlers.current.toggleExpansion(id):undefined,
@@ -629,7 +803,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       nested.modify(container.frame.board, doc => nodesMap(doc).set(id,toYMap({ kind,
         x: spot.x - container.x - (DEFAULT_SIZE[kind].width ?? 160)/2,
         y: spot.y - container.y - (DEFAULT_SIZE[kind].height ?? 40)/2,
-        ...DEFAULT_SIZE[kind], title: preferences.defaultName })))
+        ...DEFAULT_SIZE[kind], title: preferences.defaultName||translate(kind==="plain"?"Box":kind==="group"?"Group":"Text") })))
       selectOnly([])
       nested.select(container.id + "/" + id)
       return
@@ -638,7 +812,9 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     // A text node grows with its text; addNode centres it as 40 high.
     const height = DEFAULT_SIZE[kind].height ?? 40
     const snap = (middle: number, side: number) => snapEnabled ? Math.round((middle - side / 2) / GRID) * GRID + side / 2 : middle
-    selectOnly([wb.addNode(kind, { x: snap(spot.x, width), y: snap(spot.y, height) }, browser ? { title: preferences.defaultName, fontSize: preferences.fontSize === 13 ? undefined : preferences.fontSize } : undefined)])
+    const id=wb.addNode(kind, { x: snap(spot.x, width), y: snap(spot.y, height) }, browser ? { title: preferences.defaultName||translate(kind==="plain"?"Box":kind==="group"?"Group":"Text"), fontSize: preferences.fontSize === 13 ? undefined : preferences.fontSize } : undefined)
+    selectOnly([id])
+    if(browser && kind==="plain" && !at)setNaming(id)
   }
 
   function frameAt(at: { x:number; y:number }) {
@@ -688,7 +864,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   function addition(what: Addition, at: { x: number; y: number } | null = null) {
     if (what !== "media") {
-      if (browser && preferences.shapeSize === "draw") { setDrawing(null); setShapeToDraw(what); return }
+      if (browser && preferences.shapeSize === "draw") { setDrawing(null); setOutline("rectangle"); setShapeToDraw(what); return }
       return add(what, at)
     }
     mediaAt.current = at
@@ -729,11 +905,19 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const outerFrame = containerId && nested.scene?.frames.get(containerId)
   function changeLevel(out: boolean) {
     if (!selectedNodes.length || selectedNodes.some((n) => n.parentId !== containerId || n.data.port)) return
+    const family=new Set(selectedNodes.map(n=>nested.child(n.id)?.original??n.id))
+    const moving=[...selectedNodes]
+    if(selectedNodes.some(n=>n.data.wb.topic)){
+      for(const id of family)for(const n of nested.nodes)if(n.parentId===containerId&&n.data.wb.topic===id){
+        const key=nested.child(n.id)?.original??n.id
+        if(!family.has(key)){family.add(key);moving.push(n)}
+      }
+    }
     if (out && outerFrame && containerId) {
       const frame = flow.getNode(containerId)
       if (!frame) return
       const positions = new Map(
-        selectedNodes.map((n) => [
+        moving.map((n) => [
           nested.child(n.id)!.original,
           { x: frame.position.x + outerFrame.width + 48 + n.position.x, y: frame.position.y + n.position.y },
         ])
@@ -748,10 +932,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     } else if (!out) {
       const title = window.prompt(translate("New canvas name"), translate("Whiteboard"))?.trim()
       if (!title) return
-      const x = Math.min(...selectedNodes.map((n) => n.data.wb.x)),
-        y = Math.min(...selectedNodes.map((n) => n.data.wb.y))
+      const x = Math.min(...moving.map((n) => n.data.wb.x)),
+        y = Math.min(...moving.map((n) => n.data.wb.y))
       const positions = new Map(
-        selectedNodes.map((n) => [nested.child(n.id)?.original ?? n.id, { x: n.data.wb.x - x, y: n.data.wb.y - y }])
+        moving.map((n) => [nested.child(n.id)?.original ?? n.id, { x: n.data.wb.x - x, y: n.data.wb.y - y }])
       )
       void transfer({
         parent: nested.child(selectedNodes[0].id)?.board ?? context.whiteboardId,
@@ -766,6 +950,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // Dropping a node on a group puts it inside; dragging it off takes it out.
   function onNodeDragStop(event: unknown, __: FlowNode, dragged: FlowNode[]) {
     if (!canEdit) return
+    const moving=branchDrag.current
+    branchDrag.current=null
+    if(moving){
+      const hit=flow.getIntersectingNodes(__).find(n=>n.data.wb.topic&&!moving.positions.has(n.id)&&n.id!==__.id&&n.parentId===__.parentId&&!n.hidden&&n.selectable!==false)
+      if(hit)topic(__.id,"move",nested.child(hit.id)?.original??hit.id)
+      return
+    }
     if ((event as MouseEvent)?.shiftKey && dragged.length === 1 && documents.transfer) {
       const node = dragged[0],
         point = flow.getInternalNode(node.id)?.internals.positionAbsolute
@@ -865,7 +1056,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     })
     return collectClip(
       sources,
-      edges.map((edge) => edge.data!.wb),
+      nested.edges.map((edge) => edge.data!.wb),
       selectedNodes.map((node) => node.id)
     )
   }
@@ -903,8 +1094,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // one first (media-upload.ts). One that cannot be copied is left out.
   async function withMediaHere(clip: Clip): Promise<Clip> {
     let full: string | null = null
+    const local = new Set(documents.listDocuments?.().map(item=>item.id))
     const nodes = await Promise.all(
       clip.nodes.map(async (node) => {
+        if (node.block?.kind==="sync" && node.docId && !local.has(node.docId))
+          node={...node,docId:null,docType:null}
+        if (node.block?.kind==="records" && node.block.rows)
+          node={...node,block:{...node.block,rows:node.block.rows.map(row=>row.page&&!local.has(row.page)?{...row,page:undefined}:row)}}
         if (node.attachments?.length) {
           const attachments = await Promise.all(node.attachments.map(async file=>{
             if (mediaDocumentId(file.path)===context.whiteboardId) return file
@@ -993,7 +1189,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const clip = canEdit && clipOfSelection()
     if (!clip) return
     const offset = { x: PASTE_OFFSET, y: PASTE_OFFSET }
-    const copyBranches = documents.copyBranches
+    const copyBranches = clip.nodes.some(n=>n.block?.kind==="sync")?undefined:documents.copyBranches
     const hasChild = [...clip.nodes, ...clip.edges].some((object) => object.docId)
     if (!copyBranches || !hasChild || selectedNodes.some(n=>nested.child(n.id)) || !window.confirm(translate("Include nested canvases and documents in this copy?"))) {
       if (selectedNodes.some(n=>nested.child(n.id))) {
@@ -1008,7 +1204,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       const nodes = place(clip, offset, false).map((node) => {
         const id = ids.get(node.id)!
         const docId = copies.get(id) ?? null
-        return { ...node, id, docId, docType: docId ? node.docType : null,
+        return { ...node, id, topic:node.topic?(ids.get(node.topic)??"@"):undefined, docId, docType: docId ? node.docType : null,
           expanded: docId ? node.expanded : undefined, parentId: node.parentId && (ids.get(node.parentId) ?? node.parentId) }
       })
       const arrows = clip.edges.map((edge) => {
@@ -1022,9 +1218,22 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   function removeSelection() {
     if (!canEdit || selectedNodes.length + selectedEdges.length === 0) return
-    nested.remove([...selectedNodes,...selectedEdges].map(n=>n.id))
+    if(selectedId&&selectedNodes[0]?.data.wb.topic){
+      const owner=nested.child(selectedId)
+      const hasChildren=nested.nodes.some(n=>n.data.wb.topic===(owner?.original??selectedId))
+      if(hasChildren){setInspectorFor(null);setPalette("more");return}
+      return topic(selectedId,"remove")
+    }
+    const removed=new Set(selectedNodes.map(n=>n.id))
+    if(selectedNodes.some(n=>n.data.wb.topic)){
+      for(const key of removed)for(const n of nested.nodes){
+        if(n.data.wb.topic===(nested.child(key)?.original??key)&&nested.child(key)?.board===nested.child(n.id)?.board)removed.add(n.id)
+      }
+      if(removed.size>selectedNodes.length&&!window.confirm(translate("Delete selected topics and their subtopics?")))return
+    }
+    nested.remove([...removed,...selectedEdges.map(n=>n.id)])
     wb.removeObjects(
-      selectedNodes.map((node) => node.id),
+      [...removed],
       selectedEdges.map((edge) => edge.id)
     )
     store.setState({ nodesSelectionActive: false })
@@ -1032,7 +1241,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   function select(all: boolean) {
     nested.clear()
-    wb.setNodes((nodes) => nodes.map((node) => ({ ...node, selected: all })))
+    wb.setNodes((nodes) => nodes.map((node) => ({ ...node, selected: all && !node.data.wb.concealed })))
     wb.setEdges((edges) => edges.map((edge) => ({ ...edge, selected: all })))
     store.setState({ nodesSelectionActive: false })
   }
@@ -1127,6 +1336,21 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     if (!browser) bringIntoView(id, at, size)
   }
 
+  useEffect(() => {
+    endNaming.current = (nodeId, end) => {
+      setNaming(null)
+      const fresh = drawn.current === nodeId
+      drawn.current = null
+      if (end === "cancel" && fresh) {
+        if (nested.child(nodeId)) nested.remove([nodeId])
+        else wb.removeObjects([nodeId])
+      } else if (end === "right" || end === "below") {
+        if(nested.nodes.find(n=>n.id===nodeId)?.data.wb.topic)topic(nodeId,end==="right"?"sub":"parent")
+        else drawNext(end,nodeId)
+      }
+    }
+  })
+
   // A pasted link becomes a card (lib/links): drawn at once with the link's
   // site, then filled in with the page's title, description and picture
   // once the server has read it.
@@ -1178,19 +1402,20 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   // Pans, without zooming, when a box drawn from the keyboard would land
   // off the canvas.
-  function bringIntoView(id: string, at: { x: number; y: number }, size: { width: number; height: number }) {
+  function bringIntoView(id: string, at: { x: number; y: number }, size: { width: number; height: number }, whole=false) {
     const parent = wb.nodes.find((node) => node.id === id)?.parentId
     const offset = parent ? flow.getInternalNode(parent)?.internals.positionAbsolute : undefined
     const middle = { x: at.x + (offset?.x ?? 0) + size.width / 2, y: at.y + (offset?.y ?? 0) + size.height / 2 }
     const onScreen = flow.flowToScreenPosition(middle)
     const area = wrapper.current?.getBoundingClientRect()
-    const margin = 80
+    const mx = whole ? 18 + size.width*flow.getZoom()/2 : 80
+    const my = whole ? 64 + size.height*flow.getZoom()/2 : 80
     if (
       area &&
-      (onScreen.x < area.left + margin ||
-        onScreen.x > area.right - margin ||
-        onScreen.y < area.top + margin ||
-        onScreen.y > area.bottom - margin)
+      (onScreen.x < area.left + mx ||
+        onScreen.x > area.right - mx ||
+        onScreen.y < area.top + my ||
+        onScreen.y > area.bottom - my)
     )
       void flow.setCenter(middle.x, middle.y, { zoom: flow.getZoom(), duration: duration(300) })
   }
@@ -1200,7 +1425,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   function moveSelection(direction: Direction) {
     const placed = flow
       .getNodes()
-      .filter((node) => node.type !== "wb-group")
+      .filter((node) => node.type !== "wb-group" && !node.data.wb.concealed)
       .map((node) => {
         const internal = flow.getInternalNode(node.id)
         const { x, y } = internal?.internals.positionAbsolute ?? node.position
@@ -1235,6 +1460,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     if (object.docId) return openObject(object.id)
     if ("node" in selection && canName(selectedNodes[0])) return setNaming(object.id)
     setDismissed(null)
+    setInspectorFor(object.id)
     if (!canEdit) return
     // After the panel has rendered, if it was closed.
     requestAnimationFrame(() => root.current?.querySelector<HTMLInputElement>("#wb-title, #wb-label")?.select())
@@ -1296,6 +1522,21 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     setNaming(viewId)
     bringIntoView(viewId, proposal, DEFAULT_SIZE.plain as { width: number; height: number })
   })
+  useEffect(()=>{
+    const expand=(e:Event)=>handlers.current.topic((e as CustomEvent<string>).detail,"fold")
+    window.addEventListener("expand-topic",expand)
+    return ()=>window.removeEventListener("expand-topic",expand)
+  },[])
+  const seed=useEffectEvent((k:Item,board:string)=>{if(context.whiteboardId===board)placeItem(k,null)})
+  useEffect(()=>{
+    if(!browser||!canEdit||!provider.loaded)return
+    let k:string|null=null
+    try{k=sessionStorage.getItem("start:"+context.whiteboardId)}catch{return}
+    if(k==="mind"||k==="grid"||k==="plain"){
+      sessionStorage.removeItem("start:"+context.whiteboardId)
+      requestAnimationFrame(()=>{if(wrapper.current)seed(k as Item,context.whiteboardId)})
+    }
+  },[browser,canEdit,provider.loaded,context.whiteboardId])
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     const target = event.target as HTMLElement
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || typing(target)) return
@@ -1307,6 +1548,16 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       action()
     }
 
+    if(browser&&key==="escape"&&(palette||inspectorFor||panning||connecting!==null||menu)){
+      return run(()=>{setInspectorFor(null);setPalette(null);setPanning(false);setConnecting(null);setMenu(null)})
+    }
+    if(browser&&canEdit&&key==="/"&&!isModKey(event))return run(()=>showMenu(pointer.current))
+    if(browser&&selectedId&&canEdit&&key==="f2")return run(()=>setNaming(selectedId))
+    if(browser&&canEdit&&selectedId&&selectedNodes[0]?.data.wb.topic&&!isModKey(event)&&!event.altKey&&!target.closest(OWN_KEYS)){
+      if(key==="tab")return run(()=>topic(selectedId,event.shiftKey?"parent":"sub"))
+      if(key==="enter")return run(()=>topic(selectedId,"peer"))
+      if(key.startsWith("arrow"))return run(()=>moveSelection(key.slice(5) as Direction))
+    }
     if (browser && canEdit && isModKey(event) && key.startsWith("arrow") && selectedNodes.length === 1) {
       const from = selectedNodes[0]
       const abs = flow.getInternalNode(from.id)?.internals.positionAbsolute
@@ -1482,7 +1733,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // The keys are taught while they are new: on an empty whiteboard, and for
   // the first few selections made in this browser. After that, ? and the •••
   // menu have them all.
-  const showHints = (!browser && canEdit && wb.nodes.length === 0) || (selectedNodes.length + selectedEdges.length > 0 && hintsWanted)
+  const showHints = !browser && ((canEdit && wb.nodes.length === 0) || (selectedNodes.length + selectedEdges.length > 0 && hintsWanted))
 
   return (
     <WhiteboardActionsContext value={actions}>
@@ -1515,6 +1766,15 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           gesture.current = null
         }}
         onTouchCancel={() => { gesture.current = null }}
+        onDoubleClick={e=>{if((e.target as Element).classList.contains("react-flow__pane"))showMenu({x:e.clientX,y:e.clientY})}}
+        onPointerDownCapture={e=>{
+          cancelHold()
+          if(!canEdit||!browser||e.button!==0||!e.isPrimary||e.shiftKey||panning||drawing||shapeToDraw||preferences.toolStyle!=="ring"||!(e.target as Element).classList.contains("react-flow__pane"))return
+          const at={x:e.clientX,y:e.clientY}
+          heldAt.current=at
+          hold.current=setTimeout(()=>showRing(at,undefined,true),320)
+        }}
+        onPointerMoveCapture={e=>{if(heldAt.current&&Math.hypot(e.clientX-heldAt.current.x,e.clientY-heldAt.current.y)>6)cancelHold()}}
         onPointerMove={(event) => (pointer.current = { x: event.clientX, y: event.clientY })}
         onPointerLeave={() => (pointer.current = null)}
         // Files dragged in from the desktop. Always taken, even when they
@@ -1572,11 +1832,20 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           onNodeMouseLeave={()=>setHover(null)}
           onlyRenderVisibleElements={browser && nested.nodes.length>1500 && nested.nodes.every(n=>!!n.height)}
           data-large={browser && nested.nodes.length>300 ? "true":undefined}
-          nodes={highlighted ? nested.nodes.map(n=>highlighted.has(n.id)?n:{...n,style:{...n.style,opacity:0.18}}) : nested.nodes}
+          nodes={highlighted ? displayed.map(n=>highlighted.has(n.id)?n:{...n,style:{...n.style,opacity:0.18}}) : displayed}
           edges={highlighted ? edges.map(e=>highlighted.has(e.source)&&highlighted.has(e.target)?e:{...e,style:{...e.style,opacity:0.12}}) : edges}
           nodeTypes={canvasNodeTypes}
           edgeTypes={edgeTypes}
-          onNodesChange={nested.nodeChanges}
+          onNodesChange={changes=>{
+            const branch=branchDrag.current
+            if(!branch)return nested.nodeChanges(changes)
+            const change=changes.find(item=>item.type==="position"&&item.id===branch.id)
+            if(!change||change.type!=="position"||!change.position)return nested.nodeChanges(changes)
+            const dx=change.position.x-branch.start.x,dy=change.position.y-branch.start.y
+            nested.nodeChanges([...changes,...Array.from(branch.positions,([id,p])=>({
+              type:"position" as const,id,dragging:change.dragging,position:{x:p.x+dx,y:p.y+dy}
+            }))])
+          }}
           onEdgesChange={nested.edgeChanges}
           onConnect={(connection) => {
             if (!connectionBelongsOnCanvas(connection.source, connection.target)) return
@@ -1597,40 +1866,71 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               [nested.seeds.get(from.id)].flatMap((port) => port ?? []), preferences.line, pin)
             setPinMode(false)
           }}
-          onPaneClick={() => { setRing(null);setToolsOpen(false);setLayersOpen(false) }}
+          onPaneClick={() => { setPalette(null);setToolsOpen(false);setLayersOpen(false) }}
+          onNodeContextMenu={(event,node)=>{
+            if(!canEdit||!browser||node.selectable===false)return
+            event.preventDefault();showRing({x:event.clientX,y:event.clientY},node.id)
+          }}
           onPaneContextMenu={(event) => {
             if (!canEdit || !browser || preferences.toolStyle !== "ring") return
             event.preventDefault()
             event.stopPropagation()
-            const bounds = wrapper.current?.getBoundingClientRect()
-            if (bounds) setRing({ x: Math.max(68, Math.min(bounds.width - 68, event.clientX - bounds.x)),
-              y: Math.max(68, Math.min(bounds.height - 68, event.clientY - bounds.y)) })
+            showRing({x:event.clientX,y:event.clientY})
           }}
           isValidConnection={({ source, target }) => connectionBelongsOnCanvas(source, target) && nested.child(source)?.board === nested.child(target)?.board}
-          onNodeDragStart={() => { adjusting.current = true }}
+          onNodeDragStart={(_,n,dragged) => {
+            adjusting.current=true
+            branchDrag.current=null
+            if(!n.data.wb.topic || dragged.length>1)return
+            const positions=new Map<string,Point>()
+            const children=new Map<string,FlowNode[]>()
+            for(const item of nested.nodes){
+              const p=item.data.wb.topic
+              if(p&&item.parentId===n.parentId&&item.selectable!==false){
+                if(!children.has(p))children.set(p,[])
+                children.get(p)!.push(item)
+              }
+            }
+            const ids=new Set([nested.child(n.id)?.original??n.id])
+            for(const key of ids)for(const child of children.get(key)??[]){
+              if(child.id!==n.id)positions.set(child.id,{...child.position})
+              ids.add(nested.child(child.id)?.original??child.id)
+            }
+            branchDrag.current={id:n.id,start:{...n.position},positions}
+          }}
           onNodeDragStop={(event, node, dragged) => {
             lastDrop.current = performance.now()
             adjusting.current = false
             onNodeDragStop(event, node, dragged)
           }}
-          onNodeClick={(_, node) => { if (node.id === dismissed) setDismissed(null) }}
+          onNodeClick={(_, node) => { if (!browser && node.id === dismissed) setDismissed(null)
+            if(canEdit&&connecting!==null){
+              if(!connecting)return setConnecting(node.id)
+              if(node.id!==connecting&&nested.child(node.id)?.board===nested.child(connecting)?.board){
+                const c={source:connecting,target:node.id,sourceHandle:null,targetHandle:null}
+                if(nested.child(node.id))nested.connect(c,preferences.line)
+                else wb.onConnect(c,[],preferences.line)
+                setConnecting(null)
+              }
+            } }}
           snapToGrid={snapEnabled}
           snapGrid={[GRID, GRID]}
-          onNodeDoubleClick={(_, node) => {
+          onNodeDoubleClick={(event, node) => {
+            if(browser && canName(node) && (event.target as Element).closest("[data-name]")) return setNaming(node.id)
             const { wb: object } = node.data
             if (object.kind === "link" && object.linkUrl && !object.docId)
               return void window.open(object.linkUrl, "_blank", "noopener,noreferrer")
             if (object.docId || !canName(node)) openObject(node.id)
             else setNaming(node.id)
           }}
-          onEdgeDoubleClick={(_, edge) => openObject(edge.id)}
+          onEdgeDoubleClick={(_, edge) => edge.data?.wb.docId ? openObject(edge.id) : setInspectorFor(edge.id)}
           zoomOnDoubleClick={false}
           onSelectionChange={onSelectionChange}
           colorMode={resolvedTheme === "dark" ? "dark" : "light"}
           connectionMode={ConnectionMode.Loose}
           panOnScroll
-          panOnDrag={PAN_BUTTONS}
-          selectionOnDrag
+          panOnDrag={panning?true:PAN_BUTTONS}
+          selectionOnDrag={!panning}
           // Touching a node with the rectangle is enough to select it.
           selectionMode={SelectionMode.Partial}
           nodesDraggable={canEdit}
@@ -1660,13 +1960,69 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             variant={!browser || preferences.grid === "dots" ? BackgroundVariant.Dots : preferences.grid === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Cross}
             gap={GRID} size={1.5} color="var(--blueline)" bgColor={paper} />}
           {mapOpen && <MiniMap position="bottom-left" className="!ml-14 !h-20 !w-32 sm:!h-30 sm:!w-48" pannable zoomable />}
+          {displayed.some(n=>n.data.wb.summary||n.data.wb.boundary)&&<ViewportPortal>
+            {displayed.filter(n=>!n.hidden&&(n.data.wb.summary||n.data.wb.boundary)).map(n=>{
+              const members=new Set([nested.child(n.id)?.original??n.id])
+              const list=[n]
+              for(const key of members)for(const item of displayed)if(!item.hidden&&item.parentId===n.parentId&&item.data.wb.topic===key){
+                list.push(item);members.add(nested.child(item.id)?.original??item.id)
+              }
+              const home=n.parentId?flow.getInternalNode(n.parentId)?.internals.positionAbsolute:undefined
+              const left=Math.min(...list.map(v=>v.position.x))-20,top=Math.min(...list.map(v=>v.position.y))-24
+              const width=Math.max(...list.map(v=>v.position.x+boxOf(v).width))-left+20
+              const height=Math.max(...list.map(v=>v.position.y+boxOf(v).height))-top+24
+              return <div key={n.id} className={"pointer-events-none absolute rounded-2xl "+(n.data.wb.boundary?"border border-dashed border-cobalt":"")} style={{left:left+(home?.x??0),top:top+(home?.y??0),width,height}}>
+                {n.data.wb.summary&&<span className="absolute -top-3 left-4 max-w-full truncate rounded-md border border-rule bg-sheet px-2 py-1 text-xs text-cobalt">{n.data.wb.summary}</span>}
+              </div>
+            })}
+          </ViewportPortal>}
           {proposal && <ViewportPortal>
             <svg data-proposal="true" className="pointer-events-none absolute top-0 left-0 overflow-visible text-cobalt" width="1" height="1" aria-hidden>
               <line x1={proposal.sourceX} y1={proposal.sourceY} x2={proposal.x+80} y2={proposal.y+32} stroke="currentColor" strokeDasharray="6 5"/>
               <rect x={proposal.x} y={proposal.y} width="160" height="64" rx="8" stroke="currentColor" strokeDasharray="6 5" fill="var(--sheet)" fillOpacity=".8"/>
             </svg>
           </ViewportPortal>}
-          <Controls showInteractive={false} fitViewOptions={FIT_VIEW} />
+          {browser&&selectedId&&!panelOpen&&!naming&&!ring&&!menu&&!selectedNodes[0]?.dragging&&<SelectionBar id={selectedNodes[0]?.id}>
+            {canEdit&&selectedNodes[0]&&<>
+              {selectedNodes[0].data.wb.topic?<><Tool iconOnly label={translate("Add subtopic")} onClick={()=>topic(selectedId,"sub")}><Plus/></Tool>
+              <Tool iconOnly label={translate("Toggle branch")} onClick={()=>topic(selectedId,"fold")}><GitBranch/></Tool></>:
+              selectedNodes[0].data.wb.kind==="plain"&&!selectedNodes[0].data.wb.block&&!selectedNodes[0].data.nested&&
+              <Tool iconOnly label={translate("Add connected node")} onClick={()=>drawNext("right",selectedId)}><Plus/></Tool>}
+              <Tool iconOnly label={translate("Change color")} onClick={()=>chooseTool("color")}><Palette/></Tool>
+              <Tool iconOnly label={translate("Change shape")} onClick={()=>chooseTool("shape")}><Shapes/></Tool>
+              <Tool iconOnly label={translate("Color tag")} onClick={()=>chooseTool("tag")}><Tag/></Tool>
+              <Tool iconOnly label={translate("Attach a file")} onClick={()=>chooseTool("file")}><Paperclip/></Tool>
+            </>}
+            <Tool iconOnly label={translate("Object settings")} onClick={()=>setInspectorFor(selectedId)}><Settings2/></Tool>
+            {canEdit&&selectedNodes[0]&&<Tool iconOnly label={translate("More actions")} onClick={()=>setPalette(palette==="more"?null:"more")}><ChevronDown/></Tool>}
+          </SelectionBar>}
+          {browser&&selectedId&&selectedNodes[0]&&palette&&canEdit&&<Panel position="top-right" className="!top-14 !z-40">
+             <div className="flex max-h-[min(50dvh,320px)] w-52 flex-wrap gap-1 overflow-auto rounded-xl border border-rule bg-sheet p-2 shadow-lg" onClick={()=>setPalette(null)}>
+             {palette==="color"?Object.entries(COLORS).map(([key,c])=><button type="button" key={key} title={translate(c.label)} aria-label={translate(c.label)} className="size-8 rounded-full border-2" style={{background:c.fill,borderColor:c.stroke}} onClick={()=>nested.patchNode(selectedId,{color:key as ColorKey})}/>):palette==="shape"?NODE_SHAPES.map(shape=><Button key={shape} size="sm" variant="ghost" onClick={()=>nested.patchNode(selectedId,{shape})}>{translate(SHAPE_LABELS[shape])}</Button>):<>
+              {selectedNodes[0].data.wb.topic&&<>
+                {([["sub","Add subtopic"],["peer","Add sibling"],["parent","Add parent"],["up","Move topic up"],["down","Move topic down"],["hide","Hide only this topic"],["restore","Show hidden topics"],["collapse","Fold all topics"],["expand","Expand all topics"]] as const).map(([cmd,label])=>
+                <Button key={cmd} size="sm" variant="ghost" onClick={()=>topic(selectedId,cmd)}>{translate(label)}</Button>)}
+                {[2,3].map(depth=><Button key={depth} size="sm" variant="ghost" onClick={()=>topic(selectedId,"depth",String(depth))}>{translate(depth===2?"Show two levels":"Show three levels")}</Button>)}
+                {Object.entries(structures).map(([key,label])=><Button key={key} variant="outline" size="sm" onClick={()=>topic(selectedId,"layout",key)}>{translate(label)}</Button>)}
+                <Button variant="ghost" size="sm" onClick={()=>topic(selectedId,"promote")}>{translate("Remove topic only")}</Button>
+                <Button variant="ghost" size="sm" className="text-destructive" onClick={()=>{if(confirm(translate("Delete branch")+"?"))topic(selectedId,"remove")}}>{translate("Delete branch")}</Button>
+              </>}
+              {selectedNodes[0].data.wb.topic&&<>
+              <Button variant="ghost" size="sm" onClick={()=>{const summary=prompt(translate("Branch summary"),selectedNodes[0].data.wb.summary??"");if(summary!==null)nested.patchNode(selectedId,{summary:summary.trim().slice(0,160)})}}>{translate("Branch summary")}</Button>
+              <Button size="sm" variant="ghost" onClick={()=>nested.patchNode(selectedId,{boundary:!selectedNodes[0].data.wb.boundary})}>{translate("Branch boundary")}</Button>
+              <Button size="sm" variant="ghost" onClick={()=>changeLevel(false)}>{translate("Pack into child canvas")}</Button>
+              </>}
+              {canName(selectedNodes[0])&&<Button variant="ghost" size="sm" onClick={()=>setNaming(selectedId)}>{translate("Edit name")}</Button>}
+              <Button variant="ghost" size="sm" onClick={()=>chooseTool("child")}>{translate(selectedNodes[0].data.wb.docId?"Open":"Child canvas")}</Button>
+              <Button variant="ghost" size="sm" onClick={duplicate}>{translate("Duplicate")}</Button>
+              <Button variant="ghost" size="sm" onClick={()=>saveTemplate(selectedNodes[0].data.wb)}>{translate("Save card as template")}</Button>
+              {!selectedNodes[0].data.wb.topic&&<Button variant="ghost" size="sm" onClick={removeSelection}>{translate("Delete")}</Button>}
+             </>}
+             </div></Panel>}
+          {(shapeToDraw||panning||connecting!==null||drawing)&&canEdit&&<Panel position="top-center" className="!top-14 !z-30"><Button variant="outline" size="sm" onClick={()=>chooseTool("select")}>
+            {translate(connecting!==null?connecting?"Click the next shape":"Click the first shape":shapeToDraw?"Drag or click to place. Escape cancels.":"Switch to select")} ×
+          </Button></Panel>}
+          <Controls showInteractive={false} fitViewOptions={FIT_VIEW}>{browser && <ZoomReadout/>}</Controls>
           {shortcutsOpen && (
             // Beside the zoom buttons, clear of the tools and the panel.
             <Panel position="bottom-left" className="!ml-14">
@@ -1692,6 +2048,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <WhiteboardTools
                 locked={locked}
                 media={documents.can.media}
+                onInsert={browser?()=>showMenu(null):undefined}
                 onAdd={(what) => addition(what)}
                 onUndo={() => nested.undo()}
                 onRedo={() => nested.undo(true)}
@@ -1706,7 +2063,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                 <Button size="sm" variant="ghost" aria-expanded={toolsOpen} onClick={()=>{setToolsOpen(!toolsOpen);setLayersOpen(false)}}>{translate("Layout")}</Button>
                 {toolsOpen && <section className="absolute bottom-11 right-0 max-h-[min(60dvh,28rem)] w-72 max-w-[90vw] overflow-y-auto rounded-lg border border-rule bg-sheet p-3 text-sm shadow-md">
                   <p className="mb-2 font-medium">{translate(selectedNodes.length>1?"Arrange selection":"Arrange current canvas")}</p>
-                  <div className="grid grid-cols-3 gap-1">{layouts.map(k=><Button key={k} variant="outline" size="sm" onClick={()=>applyLayout(k)}>{translate(k)}</Button>)}</div>
+                  <div className="grid grid-cols-3 gap-1">{layouts.filter(k=>k!=="Mind map").map(k=><Button key={k} variant="outline" size="sm" onClick={()=>applyLayout(k)}>{translate(k)}</Button>)}</div>
                   <label className="my-3 flex justify-between">{translate("Trace connections")}
                     <select value={trace} onChange={e=>setTrace(e.target.value as typeof trace)} className="bg-sheet">
                       {(["Off","Upstream","Downstream","Both ways"] as const).map(k=><option key={k} value={k}>{translate(k)}</option>)}
@@ -1811,11 +2168,12 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             add={wb.addInk} draw={(first, last) => {
               if (!shapeToDraw) return
               const defaults = DEFAULT_SIZE[shapeToDraw]
-              const width = Math.max(shapeToDraw === "plain" ? 48 : 100, Math.min(2400, Math.abs(last.x - first.x)))
-              const height = Math.max(40, Math.min(2400, Math.abs(last.y - first.y)))
-              selectOnly([wb.addNode(shapeToDraw, { x: Math.min(first.x, last.x) + width / 2, y: Math.min(first.y, last.y) + height / 2 },
-                { width, height: defaults.height === undefined ? undefined : height, title: preferences.defaultName,
-                  fontSize: preferences.fontSize === 13 ? undefined : preferences.fontSize })])
+              const tiny=Math.hypot(last.x-first.x,last.y-first.y)<5
+              const width = tiny?defaults.width??160:Math.max(shapeToDraw==="plain"?48:100,Math.min(2400, Math.abs(last.x - first.x)))
+              const height = tiny?defaults.height??64:Math.max(40,Math.min(2400,Math.abs(last.y - first.y)))
+              const key=wb.addNode(shapeToDraw,tiny?first:{x:Math.min(first.x,last.x)+width/2,y:Math.min(first.y,last.y)+height/2},
+                {width,height:defaults.height===undefined?undefined:height,title:preferences.defaultName||translate(shapeToDraw==="text"?"Text":"Box"),shape:outline})
+              focusNew(key)
               setShapeToDraw(null)
             }} erase={(ids) => { if (ids.length) wb.removeObjects(ids) }}
             lasso={(path) => {
@@ -1829,25 +2187,14 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               setDrawing(null)
             }} />}
         </ReactFlow>
-        {ring && !drawing && !shapeToDraw && canEdit && <div className="absolute z-20 size-0" style={{ left: ring.x, top: ring.y }}
-          role="group" aria-label={translate("Tool ring")}>
-          {(["plain", "text", "group", "media"] as const).map((item, index) => {
-            const angle = (index + 0.5) * Math.PI / 2
-            return <Button key={item} variant="outline" size="sm" className="absolute -translate-1/2 rounded-full shadow"
-              style={{ left: Math.cos(angle) * 53, top: Math.sin(angle) * 53 }} onClick={() => {
-                const bounds = wrapper.current!.getBoundingClientRect()
-                addition(item, { x: bounds.left + ring.x, y: bounds.top + ring.y }); setRing(null)
-              }}>{translate(item === "plain" ? "Box" : item === "text" ? "Text" : item === "group" ? "Group" : "Picture")}</Button>
-          })}
-          <Button size="icon-sm" variant="outline" className="absolute -translate-1/2 rounded-full" aria-label={translate("Close")}
-            onClick={() => setRing(null)}>×</Button>
-        </div>}
+        {ring && canEdit && <ToolRing at={ring} full={motion==="full"} topic={!!nested.nodes.find(n=>n.id===ring.node)?.data.wb.topic} pick={chooseTool} close={()=>setRing(null)}/>}
+        {menu && canEdit && <InsertMenu at={menu} pick={k=>placeItem(k,menu.at)} close={()=>setMenu(null)}/>}
       </div>
       </CanvasMenu>
 
       {/* Not while a name is typed on the canvas: the box is being named
           where it is, and the panel would only narrow the canvas under it. */}
-      {selection && selectedId !== dismissed && !naming && (
+      {selection && panelOpen && (
         <>
           <PanelResizer area={root} {...panel} />
           <Inspector
@@ -1872,10 +2219,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               nested.patchEdge(id, change)
             }}
             // The same as the Delete key, for a touch screen that has none.
-            onNext={browser && canEdit && selectedNodes[0]?.data.wb.kind === "plain" && !selectedNodes[0].data.nested && !selectedNodes[0].data.port
+            onNext={browser && canEdit && !selectedNodes[0]?.data.wb.topic && !selectedNodes[0]?.data.wb.block && selectedNodes[0]?.data.wb.kind === "plain" && !selectedNodes[0].data.nested && !selectedNodes[0].data.port
               ? () => drawNext("right", selectedNodes[0].id) : undefined}
             onDelete={canEdit ? removeSelection : undefined}
-            onClose={() => setDismissed(selectedId)}
+            onClose={() => {setInspectorFor(null);setDismissed(selectedId)}}
           />
         </>
       )}
@@ -1886,6 +2233,18 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     </div>
     </WhiteboardActionsContext>
   )
+}
+
+function SelectionBar({id,children}:{id?:string;children:React.ReactNode}){
+ const position=useStore(s=>{
+  const node=id?s.nodeLookup.get(id):undefined
+  const [x,y,k]=s.transform
+  const center=node?x+(node.internals.positionAbsolute.x+(node.measured.width??0)/2)*k:s.width/2
+  const top=node?y+node.internals.positionAbsolute.y*k:0
+  return [Math.min(Math.max(6,center-132),Math.max(6,s.width-274)),Math.max(64,Math.min(s.height-110,top-56))].join(",")
+ })
+ const [left,top]=position.split(",").map(Number)
+ return <div role="toolbar" data-selection-tools="" className="absolute z-30 flex max-w-full items-center rounded-xl border border-rule bg-sheet p-1 shadow-md" style={{left,top}}>{children}</div>
 }
 
 function Tool({
