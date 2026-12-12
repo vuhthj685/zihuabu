@@ -141,7 +141,26 @@ export async function testWorkspace(browser, url, errors) {
   await page.reload()
   await expect(field("第 1 行第 1 列")).toHaveValue("规格")
   await expect(field("任务详情")).toHaveValue("需要打样")
-  console.log("PASS: native topics, folding, hide-only, restore, task and simple table")
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible()
+  // Force a failed write in this disposable tab only. A reload discards the
+  // injected fault, so recovery must persist the last edit and clear its copy.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "states") {
+        this.transaction.abort()
+        return
+      }
+      return put.apply(this, args)
+    }
+  })
+  await field("第 1 行第 1 列").fill("复核尺寸")
+  await expect(button("重新保存")).toBeVisible()
+  await page.reload()
+  await expect(field("第 1 行第 1 列")).toHaveValue("复核尺寸")
+  await expect(page.getByText("已保存", { exact: true })).toBeVisible()
+  assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.startsWith("zihuabu:pending:"))), false)
+  console.log("PASS: native topics, folding, hide-only, restore, task, table and recovery after failed write")
 
   await click("多维表格")
   const body = page.locator(".block-body")
@@ -177,7 +196,7 @@ export async function testWorkspace(browser, url, errors) {
   await dir(other).getByText("思维导图", { exact: true }).click()
   await expect(node("核价", other)).toBeVisible()
   await expect(field("任务详情", other)).toHaveValue("需要打样")
-  await expect(field("第 1 行第 1 列", other)).toHaveValue("规格")
+  await expect(field("第 1 行第 1 列", other)).toHaveValue("复核尺寸")
   await click("移到回收站", other)
   await expect(other.locator("[data-sonner-toast]")).toContainText("回收站")
   await expect(other.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 4700 })

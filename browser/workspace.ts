@@ -22,6 +22,33 @@ const saving = new Map<string,Set<BrowserDocumentProvider>>()
 // leaves this canvas. Older completions must never clear a newer draft.
 type Draft = { projectId: string; bytes: Uint8Array; failed: boolean }
 const drafts = new Map<string, Draft>()
+// IndexedDB transactions that have not committed can be cancelled by reload.
+// Keep only pending snapshots, scoped to this tab. Yjs merges safely when the
+// transaction did finish, or a different tab saved edits in the meantime.
+const recoveryKey = (projectId:string,id:string) => "zihuabu:pending:"+projectId+":"+id
+function clearRecovery(projectId:string,id:string) {
+  try { sessionStorage.removeItem(recoveryKey(projectId,id)) } catch { /* Storage may be disabled. */ }
+}
+function recover(projectId:string,id:string) {
+  try {
+    const bytes=sessionStorage.getItem(recoveryKey(projectId,id))
+    if(bytes)return Uint8Array.from(atob(bytes),s=>s.charCodeAt(0))
+  } catch { /* IndexedDB remains the primary store. */ }
+}
+const recovering = new Set<string>()
+if(typeof window!=="undefined")window.addEventListener("pagehide",()=>{
+  for(const [id,draft] of drafts){
+    try{
+      const bytes=draft.bytes
+      if(bytes.byteLength>3_500_000)continue
+      let binary=""
+      for(let offset=0;offset<bytes.length;offset+=8192)binary+=String.fromCharCode(...bytes.subarray(offset,offset+8192))
+      sessionStorage.setItem(recoveryKey(draft.projectId,id),btoa(binary))
+      recovering.add(id)
+    }catch{ /* The normal beforeunload warning also protects large or restricted drafts. */ }
+  }
+})
+
 export const unsavedMessage = "Some changes are unsaved. Retry saving before exporting."
 
 function projectStatus(projectId: string): SaveStatus {
@@ -35,7 +62,7 @@ function projectStatus(projectId: string): SaveStatus {
 }
 
 export function forgetDeletedDrafts(projectId: string) {
-  for (const [id, draft] of drafts) if (draft.projectId === projectId) drafts.delete(id)
+  for (const [id, draft] of drafts) if (draft.projectId === projectId) { drafts.delete(id);clearRecovery(projectId,id);recovering.delete(id) }
   toast.dismiss("save:" + projectId)
 }
 
@@ -72,7 +99,10 @@ async function persist(id: string, draft: Draft, channel?: BroadcastChannel | nu
     })
     return
   }
-  if (drafts.get(id) === draft) drafts.delete(id)
+  if (drafts.get(id) === draft) {
+    drafts.delete(id)
+    if(recovering.delete(id))clearRecovery(projectId,id)
+  }
   if (projectStatus(projectId) === "saved") toast.dismiss("save:" + projectId)
   notifyProject(projectId)
   window.dispatchEvent(new CustomEvent("text-preview",{detail:id}))
@@ -130,6 +160,14 @@ class BrowserDocumentProvider implements DocProvider {
       if (state) applyUpdate(this.doc, state)
       const draft = drafts.get(id)
       if (draft) applyUpdate(this.doc, draft.bytes)
+      else {
+        const snapshot=recover(projectId,id)
+        if(snapshot){
+          applyUpdate(this.doc,snapshot)
+          recovering.add(id)
+          void persist(id,{projectId,bytes:encodeStateAsUpdate(this.doc),failed:false},channel)
+        }
+      }
       this.doc.on("update", (_update, origin) => {
         if (origin !== "browser-refresh")
           void persist(id, { projectId, bytes: encodeStateAsUpdate(this.doc), failed: false }, channel)
