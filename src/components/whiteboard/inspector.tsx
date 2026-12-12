@@ -16,7 +16,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { ProjectSource } from "@/lib/github/source"
 import { codeLinkOf, codeUrlFromInput, describeCodeUrl, type CodeLink } from "@/lib/whiteboard/code-link"
 import type { WhiteboardContext } from "@/lib/whiteboard/description-document"
-import { attachmentFormat, mediaHref } from "@/lib/whiteboard/media"
+import { uploadMedia } from "@/lib/whiteboard/media-upload"
+import { toast } from "sonner"
+import { attachmentFormat, ATTACHMENT_MAX_BYTES, mediaPath, mediaHref } from "@/lib/whiteboard/media"
 import { useMediaUrl } from "@/lib/whiteboard/media-urls"
 import {
   COLOR_KEYS,
@@ -44,6 +46,7 @@ export function Inspector({
   editable,
   locked,
   context,
+  sourceId,
   user,
   repository,
   onNodeChange,
@@ -56,6 +59,7 @@ export function Inspector({
   // The whiteboard is locked: this person may edit, but not until it is unlocked.
   locked: boolean
   context: WhiteboardContext
+  sourceId?:string
   user: EditorUser
   repository: ProjectSource | null
   onNodeChange: (id: string, patch: Partial<Omit<WbNode, "id">>) => void
@@ -148,10 +152,11 @@ export function Inspector({
         )}
       </fieldset>
 
+      {browserEdition && isNode && <NodeAttachments key={selection.node.id} node={selection.node} editable={editable} context={context} patch={onNode}/>}
       {isNode ? (
         <ObjectDocument
           key={selection.node.id}
-          objectId={selection.node.id}
+          objectId={sourceId ?? selection.node.id}
           objectTitle={selection.node.title}
           docId={selection.node.docId}
           docType={selection.node.docType}
@@ -165,7 +170,7 @@ export function Inspector({
       ) : (
         <ObjectDocument
           key={selection.edge.id}
-          objectId={selection.edge.id}
+          objectId={sourceId ?? selection.edge.id}
           objectTitle={selection.edge.label}
           docId={selection.edge.docId}
           docType={selection.edge.docType}
@@ -833,5 +838,106 @@ function ColorField({ value, onChange }: { value: ColorKey; onChange: (color: Co
         ))}
       </div>
     </div>
+  )
+}
+
+function NodeAttachments({
+  node,
+  context,
+  editable,
+  patch,
+}: {
+  node: WbNode
+  context: WhiteboardContext
+  editable: boolean
+  patch: (change: Partial<WbNode>) => void
+}) {
+  const t = useTranslations()
+  const [busy, setBusy] = useState(false)
+  const list = node.attachments ?? []
+  async function add(files: File[]) {
+    if (!editable || busy || !files.length) return
+    if (files.length + list.length > 100) return toast.error(t("Up to 100 attachments per shape."))
+    if (files.some((file) => file.size > ATTACHMENT_MAX_BYTES)) return toast.error(t("This attachment is larger than 10 MB."))
+    setBusy(true)
+    try {
+      const attachments = [...list]
+      for (const file of files) {
+        const format = attachmentFormat(file.name) ?? { extension: "bin", type: "application/octet-stream" }
+        const path = mediaPath({ ...context, documentId: context.whiteboardId }, crypto.randomUUID(), format.extension)
+        await uploadMedia(new File([file], file.name, { type: format.type }), path, {
+          onProgress: () => {},
+          signal: new AbortController().signal,
+        })
+        attachments.push({ name: file.name, path })
+      }
+      patch({ attachments })
+    } catch {
+      toast.error(t("This browser could not save your file."))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="grid gap-2 border-t border-rule p-4 text-sm">
+      {node.kind === "plain" && (
+        <Field label={t("Speaker notes")} htmlFor="node-notes">
+          <Textarea
+            id="node-notes"
+            readOnly={!editable}
+            rows={2}
+            value={node.description}
+            onChange={(e) => patch({ description: e.target.value })}
+          />
+        </Field>
+      )}
+      <div className="flex justify-between">
+        <strong>
+          {t("Attachments")} · {list.length}
+        </strong>
+        {editable && (
+          <label className="relative cursor-pointer text-cobalt focus-within:ring-2">
+            {t(busy ? "Working…" : "Attach files")}
+            <input
+              type="file"
+              multiple
+              disabled={busy}
+              className="absolute inset-0 w-full cursor-pointer opacity-0"
+              onChange={(e) => {
+                void add(Array.from(e.target.files ?? []))
+                e.target.value = ""
+              }}
+            />
+          </label>
+        )}
+      </div>
+      {list.map((file, index) => (
+        <div key={file.path} className="flex items-center gap-1">
+          <AttachmentDownload file={file} />
+          {editable && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={busy}
+              aria-label={t("Remove attachment")}
+              onClick={() => patch({ attachments: list.filter((_, i) => i !== index) })}
+            >
+              <X />
+            </Button>
+          )}
+        </div>
+      ))}
+    </section>
+  )
+}
+
+function AttachmentDownload({ file }: { file: { name: string; path: string } }) {
+  const t = useTranslations()
+  const { url, failed } = useMediaUrl(file.path)
+  return (
+    <a className="min-w-0 flex-1 truncate text-cobalt underline" download={file.name} href={url ?? undefined}>
+      {file.name}
+      {failed ? " · " + t("File unavailable") : ""}
+    </a>
   )
 }

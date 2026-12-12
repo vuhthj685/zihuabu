@@ -3,3 +3,9 @@
   --font-display: var(--font-geist-sans);
   --font-geist-mono: ui-monospace, monospace;
 }
+
+/* Avoid one GPU filter surface per shape when the entire diagram is visible. */
+.react-flow[data-large] .react-flow__node-wb-plain svg path { filter: none !important; }
+.react-flow[data-motion="full"] .react-flow__node:not(.dragging),
+.react-flow[data-motion="full"] .react-flow__edge { transition: opacity 150ms ease; }
+.react-flow[data-motion="none"] .react-flow__handle { transition: none; }

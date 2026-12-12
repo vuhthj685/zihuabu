@@ -17,6 +17,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { WhiteboardDocument } from "@/components/whiteboard/whiteboard-document"
 import { DocumentStoreProvider } from "@/lib/documents/store"
 import { LanguageProvider, useLocale, useTranslations } from "@/lib/i18n/client"
+import { renderWhiteboardSvg } from "@/lib/whiteboard/render-svg"
 import { readPreferences } from "@/lib/whiteboard/preferences"
 import { hasTranslation } from "@/lib/i18n/messages"
 import { codeFromSegment, parseVia } from "@/lib/navigation"
@@ -24,7 +25,7 @@ import { userColor } from "@/lib/user-color"
 import "../src/app/globals.css"
 import "./page.css"
 
-import { addProject, deleteProject, listProjects, orgId, type BrowserDocument, type BrowserFolder, type BrowserProject } from "./database"
+import { addProject, deleteProject, markProject, listProjects, orgId, type BrowserDocument, type BrowserFolder, type BrowserProject } from "./database"
 import { toast } from "sonner"
 import { chosenLocale, localeKey } from "./browser-language"
 import { downloadProject, projectZip, restoreProject } from "./project-files"
@@ -65,19 +66,28 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
   const [diagramImport, setDiagramImport] = useState(false)
   const [templates, setTemplates] = useState(false)
   const [guide, setGuide] = useState(false)
+  const [filter,setFilter]=useState<"All projects"|"Favorites"|"Trash">("All projects")
+  const [query,setQuery]=useState("")
+  async function mark(item:BrowserProject,patch:Pick<BrowserProject,"favorite"|"trashed">){
+    try {
+      const saved=await markProject(item.id,patch)
+      setProjects(rows=>rows?.map(row=>row.id===saved.id?saved:row))
+    } catch { setError("This browser could not save the changes.") }
+  }
   const [sort, setSort] = useState("modified")
   const [view, setView] = useState<"grid" | "list">(() => localStorage.getItem("zihuabu-project-layout") === "list" ? "list" : "grid")
   const chooser = useRef<HTMLInputElement>(null)
   useEffect(() => {
     let active = true
-    void listProjects().then((rows) => active && setProjects(rows), () => active && setError("Browser storage is unavailable."))
+    void listProjects(true).then((rows) => active && setProjects(rows), () => active && setError("Browser storage is unavailable."))
     return () => { active = false }
   }, [route])
   const [, section, projectId] = route.split("?")[0].split("/")
-  const project = section === "workspace" ? projects?.find((item) => item.id === projectId) : undefined
+  const project = section === "workspace" ? projects?.find((item) => !item.trashed && item.id === projectId) : undefined
   const missingProject = section === "workspace" && projects && !project
-  const ordered = useMemo(() => projects?.toSorted((a, b) => sort === "name" ? a.name.localeCompare(b.name, locale) :
-    sort === "created" ? (b.created ?? 0) - (a.created ?? 0) : (b.modified ?? 0) - (a.modified ?? 0)), [projects, sort, locale])
+  const ordered = useMemo(() => projects?.filter(item=>Boolean(item.trashed)===(filter==="Trash") &&
+    (filter!=="Favorites" || item.favorite) && item.name.toLowerCase().includes(query.trim().toLowerCase())).toSorted((a, b) => sort === "name" ? a.name.localeCompare(b.name, locale) :
+    sort === "created" ? (b.created ?? 0) - (a.created ?? 0) : (b.modified ?? 0) - (a.modified ?? 0)), [projects, sort, locale, filter, query])
 
   async function start(task: () => Promise<BrowserProject>, fallback = "This browser could not save the changes.") {
     if (busy) return
@@ -113,7 +123,15 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
       <div className="ml-auto flex items-center gap-1.5">
         {!project && <Button variant="ghost" size="sm" onClick={() => setSearch(true)}><Search />{t("Search")}</Button>}
         <Button variant="ghost" size="sm" onClick={switchLanguage}><Globe />{locale === "zh-CN" ? "英文" : "简体中文"}</Button>
-        <a className={buttonVariants({ variant: "ghost", size: "sm" })} href="./source/zihuabu.zip">{t("Source code")}</a>
+        <a className={buttonVariants({ variant: "ghost", size: "sm" })} href="./source/zihuabu.zip" onClick={e=>{
+          const source=document.getElementById("preview-source")?.textContent
+          if(!source) return
+          e.preventDefault()
+          const link=document.createElement("a")
+          link.href="data:application/zip;base64,"+source
+          link.download="zihuabu.zip"
+          link.click()
+        }}>{t("Source code")}</a>
       </div>
     </header>
     {error && <div role="alert" className="border-b border-rule bg-paper px-4 py-2 text-sm text-destructive">{t(error)}</div>}
@@ -138,7 +156,11 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
         <Button variant="outline" disabled={busy || !projects} onClick={() => void start(() => newSample(locale))}><Workflow />{t("Open an editable example")}</Button>
       </div>
       {busy && <p role="status" className="text-sm text-graphite">{t("Working…")}</p>}
-      {!!ordered?.length && <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+      {!!projects?.length && <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+        <select className="rounded border bg-sheet p-1 text-sm" value={filter} aria-label={t("Project filter")} onChange={e=>setFilter(e.target.value as typeof filter)}>
+          {(["All projects","Favorites","Trash"] as const).map(k=><option key={k} value={k}>{t(k)}</option>)}
+        </select>
+        <input type="search" className="min-w-0 flex-1 rounded border border-rule px-2 py-1 text-sm" value={query} onChange={e=>setQuery(e.target.value)} placeholder={t("Search projects")} aria-label={t("Search projects")}/>
         <label className="text-sm">{t("Sort projects")} <select className="rounded border border-rule bg-sheet p-1" value={sort} onChange={(event) => setSort(event.target.value)}>
           <option value="modified">{t("Recently edited")}</option><option value="created">{t("Recently created")}</option><option value="name">{t("By project name")}</option>
         </select></label>
@@ -148,10 +170,14 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
             aria-pressed={mode === view} onClick={() => { localStorage.setItem("zihuabu-project-layout", mode); setView(mode) }}><Icon /></Button>
         })}
       </div>}
+      {projects?.length && !ordered?.length ? <p className="py-10 text-center text-sm text-graphite">{t("No projects match this filter.")}</p>:null}
       {ordered && <ul className={`grid gap-3 ${view === "grid" ? "sm:grid-cols-2" : ""}`}>
-        {ordered.map((item) => <li className="flex items-center gap-2 rounded-lg border border-rule px-3 py-2" key={item.id}>
-          <Link href={`/workspace/${item.id}`} className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2 hover:bg-paper"><Workflow className="size-4 shrink-0" /><span className="truncate font-medium">{item.name}</span></Link>
-          <Button size="icon-sm" variant="ghost" aria-label={t("Delete project")} onClick={() => {
+        {ordered.map((item) => <li className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-rule bg-sheet px-3 py-2 transition-shadow hover:shadow-sm" key={item.id}>
+          {view==="grid" && !item.trashed && <Link tabIndex={-1} aria-hidden="true" className="w-full" href={`/workspace/${item.id}`}><ProjectPreview project={item}/></Link>}
+          {item.trashed ? <><span className="min-w-0 flex-1 truncate">{item.name}</span><Button size="sm" variant="outline" onClick={()=>void mark(item,{trashed:false})}>{t("Restore")}</Button></> : <><Link href={`/workspace/${item.id}`} className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-2 hover:bg-paper"><Workflow className="size-4 shrink-0" /><span className="truncate font-medium">{item.name}</span></Link>
+          <Button size="icon-sm" variant="ghost" aria-label={t(item.favorite?"Remove from favorites":"Add to favorites")} onClick={()=>void mark(item,{favorite:!item.favorite})}>{item.favorite?"★":"☆"}</Button></>}
+          <Button size="icon-sm" variant="ghost" aria-label={t(item.trashed?"Delete permanently":"Move to trash")} onClick={() => {
+            if (!item.trashed) { void mark(item,{trashed:true}); return }
             if (!window.confirm(t("Delete “{0}” and its files from this browser?", item.name))) return
             void deleteProject(item).then(() => setProjects((rows) => rows?.filter((row) => row.id !== item.id)), () => setError("This browser could not save the changes."))
           }}><Trash2 /></Button>
@@ -162,7 +188,7 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
         <DialogTitle>{t("Choose a template")}</DialogTitle>
         {([["order", "Order workflow"], ["breakdown", "Project breakdown"], ["swot", "SWOT analysis"]] as const).map(([kind, label]) =>
           <Button key={kind} variant="outline" onClick={() => { setTemplates(false); void start(() => newSample(locale, kind satisfies SampleKind)) }}>{t(label)}</Button>)}
-        {ordered?.filter((item) => item.template).map((item) => <Button key={item.id} variant="outline" onClick={() => {
+        {projects?.filter((item) => !item.trashed && item.template).map((item) => <Button key={item.id} variant="outline" onClick={() => {
           setTemplates(false)
           void start(async () => restoreProject((await projectZip(item, locale)).blob, t("Copy of {0}", item.name)))
         }}>{item.name}</Button>)}
@@ -180,14 +206,57 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
   </div>
 }
 
+function ProjectPreview({ project }: { project: BrowserProject }) {
+  const area = useRef<HTMLDivElement>(null)
+  const [src, setSrc] = useState("")
+  useEffect(() => {
+    const root = area.current
+    const first = visibleDocuments(project).find((d) => d.type === "whiteboard" && !d.parent_document_id)
+    if (!root || !first) return
+    let active = true
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        observer.disconnect()
+        void workspace(project, "")
+          .store.readWhiteboard?.(first.id)
+          .then((board) => {
+            if (!active || !board?.nodes.length || board.nodes.length > 800) return
+            const svg = renderWhiteboardSvg({ ...board, theme: "light", host: "", title: first.title })
+            setSrc("data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg))
+          })
+          .catch(() => {})
+      },
+      { rootMargin: "100px" }
+    )
+    observer.observe(root)
+    return () => {
+      active = false
+      observer.disconnect()
+    }
+  }, [project])
+  return (
+    <div ref={area} className="flex h-32 w-full items-center justify-center rounded-md bg-paper p-2">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {src ? <img src={src} alt="" className="size-full object-contain" /> : <Workflow className="size-8 text-graphite" />}
+    </div>
+  )
+}
+
 function QuickStart({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
   const t = useTranslations()
-  return <Dialog open={open} onOpenChange={onOpen}><DialogContent>
+  return <Dialog open={open} onOpenChange={onOpen}><DialogContent className="max-h-[85dvh] overflow-y-auto">
     <DialogTitle>{t("Quick start")}</DialogTitle>
     <ol className="list-decimal space-y-3 pl-6 text-sm">
       <li>{t("Create a project, then use the plus button on its canvas to add a node.")}</li>
       <li>{t("Select a node and drag from a connector to link it to the next node.")}</li>
       <li>{t("Open the node menu to create a child canvas. Use the small arrow on the node to expand it in place.")}</li>
+      <li>{t("Drag the title bar to move an expanded canvas. Drag an item inside to move only that item.")}</li>
+      <li>{t("Select shapes, then use Layout to pack them into a child canvas. Select a shape inside and choose Move up one level to take it out.")}</li>
+      <li>{t("Hold Shift while dragging one shape across an expanded frame to change its level. Use a project backup before reorganizing large diagrams.")}</li>
+      <li>{t("Select a shape and choose Attach files in its settings. Each file may be up to 10 MB.")}</li>
+      <li>{t("Hold Alt over a shape to trace its connections. Use Layout to follow incoming or outgoing arrows.")}</li>
+      <li>{t("Hold Ctrl or Command and an arrow key to preview a new shape. Release the arrow to draw it, or press Escape to cancel.")}</li>
       <li>{t("Drop images and files onto the canvas. Export a project ZIP to reopen your work on another device.")}</li>
     </ol>
   </DialogContent></Dialog>
@@ -335,6 +404,8 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   const onCommand = useEffectEvent((event: KeyboardEvent) => {
     if (presentation || (!event.ctrlKey && !event.metaKey && !event.altKey)) return
     const key = event.key.toLowerCase()
+    if ((event.ctrlKey || event.metaKey) && key === "enter" && doc?.type === "whiteboard" &&
+        !(event.target as Element)?.closest?.("textarea,input,[contenteditable=true],[role=dialog]")) { event.preventDefault(); present(); return }
     if ((event.ctrlKey || event.metaKey) && key === "k") { event.preventDefault(); setCommandsOpen((value) => !value); return }
     if ((event.ctrlKey || event.metaKey) && key === "f") { event.preventDefault(); setSearch(true); return }
     if ((event.ctrlKey || event.metaKey) && key === "s") { event.preventDefault(); saveToDisk(event.shiftKey); return }

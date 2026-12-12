@@ -1,3 +1,4 @@
+import { composeScene, loadExpanded } from "@/lib/whiteboard/scene"
 import { strToU8, zipSync } from "fflate"
 import { applyUpdate, Doc } from "yjs"
 
@@ -203,8 +204,19 @@ export async function exportFormat(project: BrowserProject, id: string, locale: 
   const pictures: Record<string, Uint8Array> = {}
   const pages: { bytes: Uint8Array<ArrayBuffer>; width: number; height: number }[] = []
   for (const [index, key] of boardOrder.entries()) {
-    const { item, title } = boards.get(key)!
-    const mediaUrls = await imageDataForCanvas(visibleInLayers(item.nodes, item.edges, item.layers ?? []).nodes)
+    const { item:source, title } = boards.get(key)!
+    const children = await loadExpanded(key,source,async id => {
+      if (boards.has(id)) return boards.get(id)!.item
+      if (!rows.some(row=>row.id===id && row.type==="whiteboard")) return null
+      const doc = new Doc()
+      try {
+        const state=await get<Uint8Array>("states",id)
+        if (state) applyUpdate(doc,state)
+        return readWhiteboard(doc)
+      } finally { doc.destroy() }
+    })
+    const item = composeScene(key,source,children)
+    const mediaUrls = await imageDataForCanvas(visibleInLayers(item.nodes, item.edges, []).nodes)
     let svg = renderWhiteboardSvg({ ...item, title, host: "", theme: options.theme, mediaUrls,
       transparent: options.transparent, grid: options.grid, emptyMessage: locale === "zh-CN" ? "空白画布" : "Empty whiteboard" })
     const name = options.all ? `${String(index + 1).padStart(3, "0")}-${safeName(title, "Canvas")}` : file

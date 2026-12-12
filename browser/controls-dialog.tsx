@@ -48,6 +48,10 @@ export function SettingsDialog({ open, onOpen, commands }: { open: boolean; onOp
       <label className={row}>{t("Theme")} <select className={select} value={theme ?? "system"} onChange={(event) => setTheme(event.target.value)}>
         <option value="system">{t("System")}</option><option value="light">{t("Light")}</option><option value="dark">{t("Dark")}</option>
       </select></label>
+      <label className={row}>{t("Motion")}<select className={select} value={values.motion} onChange={e=>setPreferences({motion:e.target.value as typeof values.motion})}>
+        <option value="full">{t("Smooth")}</option><option value="reduced">{t("Reduced")}</option><option value="none">{t("Off")}</option></select></label>
+      <label className={row}>{t("Keyboard scheme")}<select className={select} value={values.keymap} onChange={e=>setPreferences({keymap:e.target.value as typeof values.keymap})}>
+        <option value="classic">{t("Classic")}</option><option value="flow">{t("Flow drawing")}</option></select></label>
       <label className={row}>{t("Canvas grid")} <select value={values.grid} className={select} onChange={(event) => setPreferences({ grid: event.target.value as typeof values.grid })}>
         <option value="dots">{t("Dots")}</option><option value="lines">{t("Grid")}</option><option value="cross">{t("Crosses")}</option><option value="none">{t("None")}</option>
       </select></label>

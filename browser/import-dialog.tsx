@@ -13,7 +13,7 @@ export function ImportDiagramDialog({ open, close, created }: {
   open: boolean; close: () => void; created: (project: BrowserProject, warnings: number) => void
 }) {
   const t = useTranslations()
-  const [kind, setKind] = useState<"mermaid" | "excalidraw" | "drawio">("mermaid")
+  const [kind, setKind] = useState<import("./import-diagram").DiagramKind>("mermaid")
   const [text, setText] = useState("")
   const [name, setName] = useState("")
   const [failure, setFailure] = useState("")
@@ -35,24 +35,33 @@ export function ImportDiagramDialog({ open, close, created }: {
   }
 
   return <Dialog open={open} onOpenChange={(next) => { if (!next && !busy) close() }}>
-    <DialogContent className="sm:max-w-xl">
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
       <DialogTitle>{t("Import a diagram")}</DialogTitle>
       <label className="grid gap-1">{t("File format")}
         <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)} className="rounded-md border border-rule bg-sheet px-2 py-1.5">
-          <option value="mermaid">Mermaid</option><option value="excalidraw">Excalidraw</option><option value="drawio">draw.io</option>
+          <option value="mermaid">{t("Mermaid")}</option><option value="excalidraw">{t("Excalidraw")}</option><option value="drawio">{t("draw.io")}</option>
+          <option value="drillflow">{t("DrillFlow")}</option><option value="xmind">{t("XMind")}</option>
         </select>
       </label>
+      {(kind==="xmind"||kind==="drillflow") && <p className="text-xs text-graphite">{t("Imports structure and labels. Some styles and embedded resources may be omitted.")}</p>}
       <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={120} placeholder={t("Project name")} />
-      <Textarea value={text} onChange={(event) => setText(event.target.value)} rows={7} placeholder={t("Paste diagram text or choose a file")} />
-      <input ref={file} type="file" hidden accept=".mmd,.txt,.excalidraw,.drawio,.xml,.json" onChange={(event) => {
+      <Textarea className="field-sizing-fixed max-h-[36dvh] resize-y" value={text} onChange={(event) => setText(event.target.value)} rows={7} placeholder={t("Paste diagram text or choose a file")} />
+      <input ref={file} type="file" hidden accept=".mmd,.txt,.excalidraw,.drawio,.xml,.json,.xmind,.drillflow" onChange={(event) => {
         const choice = event.target.files?.[0]
         event.target.value = ""
         if (!choice) return
         if (choice.size > 24_000_000) { setFailure("This diagram file is too large to import."); return }
         const extension = choice.name.split(".").at(-1)?.toLowerCase()
-        setKind(extension === "drawio" || extension === "xml" ? "drawio" : extension === "excalidraw" || extension === "json" ? "excalidraw" : "mermaid")
+        setText("")
+        setFailure("")
+        setBusy(true)
         setName(choice.name.replace(/\.[^.]+$/, ""))
-        void choice.text().then(setText, () => setFailure("The diagram could not be imported."))
+        const read=extension==="xmind" ? import("./import-diagram").then(m=>m.readXmindFile(choice)):choice.text()
+        void read.then(value=>{
+          setKind(extension==="xmind"?"xmind":extension==="drillflow" || (extension==="json" && value.includes('"rootDiagramId"'))?"drillflow":
+            extension==="xml"||extension==="drawio"?"drawio":extension==="json"||extension==="excalidraw"?"excalidraw":"mermaid")
+          setText(value)
+        }, error=>setFailure(error?.message||"The diagram could not be imported.")).finally(()=>setBusy(false))
       }} />
       {failure && <p role="alert" className="text-destructive">{t(hasTranslation(failure) ? failure : "The diagram could not be imported.")}</p>}
       <div className="flex justify-end gap-2">

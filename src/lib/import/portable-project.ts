@@ -139,6 +139,11 @@ export function restoreDocumentState(state: Uint8Array, row: { type: "text" | "w
             const path = typeof file === "string" && links.filePaths.get(file)
             if (document) object.set("docId", document)
             if (path) object.set("mediaPath", path)
+            const files=object.get("attachments")
+            if (Array.isArray(files)) object.set("attachments",files.flatMap(item=>{
+              const mapped=links.filePaths.get(item?.path)
+              return mapped && typeof item.name==="string" ? [{name:item.name,path:mapped}] : []
+            }))
           }
         }
       }

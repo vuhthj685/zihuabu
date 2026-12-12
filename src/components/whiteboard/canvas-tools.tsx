@@ -1,7 +1,7 @@
 "use client"
 
 import { useReactFlow, type NodeProps } from "@xyflow/react"
-import { Eye, EyeOff, Layers3, Merge, Plus, Trash2 } from "lucide-react"
+import { Lock, LockOpen, ArrowUp, ArrowDown, Eye, EyeOff, Layers3, Merge, Plus, Trash2 } from "lucide-react"
 import { useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -98,7 +98,7 @@ export function LayerPanel({ layers, active, onActive, onUpdate, onRemove, onMov
   onRemove: (id: string, destination: string | null) => void; onMove: (id: string) => void; hasSelection: boolean
 }) {
   const translate = useTranslations()
-  return <section aria-label={translate("Layers")} className="w-60 max-w-[65vw] rounded-lg border border-rule bg-sheet p-2 shadow-md">
+  return <section aria-label={translate("Layers")} className="w-80 max-w-[90vw] rounded-lg border border-rule bg-sheet p-2 shadow-md">
     <div className="mb-1 flex items-center gap-1">
       <Layers3 size={16} />
       <h2 className="flex-1 text-sm font-semibold">{translate("Layers")}</h2>
@@ -115,8 +115,14 @@ export function LayerPanel({ layers, active, onActive, onUpdate, onRemove, onMov
         const index = layers.findIndex(({ id }) => id === row.id)
         const below = layers[index - 1]?.id ?? baseLayer
         const update = (patch: Partial<Layer>) => onUpdate(layers.map((layer) => layer.id === row.id ? { ...layer, ...patch } : layer))
-        return <li key={row.id} className={`flex items-center gap-0.5 rounded ${active === row.id ? "bg-accent" : ""}`}>
-          <button type="button" disabled={row.hidden} aria-pressed={active === row.id}
+        function shift(delta:number) {
+          const next=[...layers]
+          next.splice(index,1)
+          next.splice(index+delta,0,layers[index])
+          onUpdate(next)
+        }
+        return <li key={row.id} className={`flex flex-wrap items-center gap-0.5 rounded ${active === row.id ? "bg-accent" : ""}`}>
+          <button type="button" disabled={row.hidden || row.locked} aria-pressed={active === row.id}
             className={`min-w-0 flex-1 truncate px-1.5 text-start text-xs ${row.hidden ? "line-through" : ""}`}
             onClick={() => onActive(row.id)}
             onDoubleClick={() => {
@@ -125,12 +131,19 @@ export function LayerPanel({ layers, active, onActive, onUpdate, onRemove, onMov
               if (title) update({ title: title.slice(0, 120) })
             }}>{row.title}</button>
           {row.id !== baseLayer && <>
+            <Button variant="ghost" size="icon-sm" disabled={index===layers.length-1} aria-label={translate("Raise layer")} onClick={()=>shift(1)}><ArrowUp/></Button>
+            <Button variant="ghost" size="icon-sm" disabled={index===0} aria-label={translate("Lower layer")} onClick={()=>shift(-1)}><ArrowDown/></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={translate(row.locked?"Unlock layer":"Lock layer")} onClick={()=>update({locked:!row.locked})}>{row.locked?<Lock/>:<LockOpen/>}</Button>
             <Button variant="ghost" size="icon-sm" aria-label={translate(row.hidden ? "Show layer" : "Hide layer")}
               onClick={() => update({ hidden: !row.hidden })}>{row.hidden ? <EyeOff /> : <Eye />}</Button>
-            <Button variant="ghost" size="icon-sm" aria-label={translate("Merge down")} onClick={() => onRemove(row.id, below)}><Merge /></Button>
-            <Button variant="ghost" size="icon-sm" aria-label={translate("Delete layer")} onClick={() => {
+            <Button variant="ghost" size="icon-sm" disabled={row.locked || layers[index-1]?.locked} aria-label={translate("Merge down")} onClick={() => onRemove(row.id, below)}><Merge /></Button>
+            <Button variant="ghost" size="icon-sm" disabled={row.locked} aria-label={translate("Delete layer")} onClick={() => {
               if (window.confirm(translate("Delete this layer and all objects on it?"))) onRemove(row.id, null)
             }}><Trash2 /></Button>
+            <label className="flex w-full items-center gap-2 px-2 pb-1 text-xs">{translate("Opacity")}
+              <input type="range" className="min-w-0 flex-1" min="10" max="100" step="5" value={Math.round((row.opacity??1)*100)} onChange={e=>update({opacity:Number(e.target.value)/100})}/>
+              {Math.round((row.opacity??1)*100)}%
+            </label>
           </>}
         </li>
       })}

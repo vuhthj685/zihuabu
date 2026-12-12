@@ -29,6 +29,8 @@ export type WbNode = {
   height: number | null
   parentId: string | null
   expanded?: boolean
+  expandedWidth?: number
+  expandedHeight?: number
   layer?: string
   rotation?: number
   freeResize?: boolean
@@ -40,6 +42,7 @@ export type WbNode = {
   textStyle?: "normal" | "bold" | "italic"
   skipInPresentation?: boolean
   title: string
+  attachments?: {name:string;path:string}[]
   description: string
   color: ColorKey
   docId: string | null
@@ -190,6 +193,11 @@ const numberOrNull = (map: Y.Map<unknown>, key: string) => {
 // future version) may have written something unexpected.
 export function readNode(id: string, map: Y.Map<unknown>): WbNode {
   const ink: unknown = map.get("ink")
+  const linkedFiles = map.get("attachments")
+  const attachments=browserEdition && Array.isArray(linkedFiles) ? linkedFiles.slice(0,100).flatMap(item=>{
+    const path=parseMediaPath(item?.path)
+    return path && typeof item.name==="string" ? [{name:item.name.slice(0,255),path}] : []
+  }) : []
   const storedPath = parseMediaPath(map.get("mediaPath"))
   const mediaPath = storedPath && (browserEdition || !attachmentFormat(storedPath)) ? storedPath : null
   return {
@@ -200,6 +208,8 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     width: numberOrNull(map, "width"),
     height: numberOrNull(map, "height"),
     parentId: textOrNull(map, "parentId"),
+    ...(numberOrNull(map, "expandedWidth") ? { expandedWidth: Math.min(16000, number(map,"expandedWidth",320)) } : {}),
+    ...(numberOrNull(map, "expandedHeight") ? { expandedHeight: Math.min(16000, number(map,"expandedHeight",168)) } : {}),
     ...(map.get("expanded") === true ? { expanded: true } : {}),
     ...(typeof map.get("layer") === "string" ? { layer: text(map, "layer") } : {}),
     ...(map.get("freeResize") === true ? { freeResize: true } : {}),
@@ -212,6 +222,7 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     ...(textOrNull(map, "textStyle") ? { textStyle: pick(map, "textStyle", ["normal", "bold", "italic"] as const, "normal") } : {}),
     ...(map.get("skipInPresentation") === true ? { skipInPresentation: true } : {}),
     title: text(map, "title"),
+    ...(attachments.length? {attachments}:{}),
     description: text(map, "description"),
     color: pick(map, "color", COLOR_KEYS, "default"),
     docId: textOrNull(map, "docId"),

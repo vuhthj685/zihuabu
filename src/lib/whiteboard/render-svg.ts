@@ -897,12 +897,21 @@ export function renderWhiteboardSvg({
     return renderMessageSvg({ message: emptyMessage, theme, host, title: title || emptyMessage, transparent, grid })
 
   const palette = PALETTES[theme]
-  const linked = nodes.slice(0, MAX_OBJECTS).map((node) => ({ ...node, codeUrl: codeLinkOf(node, repository)?.url ?? null }))
+  if (host === "" && (nodes.length > 20000 || edges.length > 30000)) throw Error("Canvas too large")
+  const linked = (host === "" ? nodes : nodes.slice(0, MAX_OBJECTS)).map((node) => ({ ...node, codeUrl: codeLinkOf(node, repository)?.url ?? null }))
   const placed = placeNodes(linked)
   const all = [...placed.values()]
-  const shownEdges = edges.filter((edge) => !revealed || (revealed.has(edge.source) && revealed.has(edge.target))).slice(0, MAX_OBJECTS)
+  const shownEdges = edges.filter((edge) => !revealed || (revealed.has(edge.source) && revealed.has(edge.target))).slice(0, host === "" ? edges.length : MAX_OBJECTS)
   const lanes = parallelOffsets(shownEdges, (edge) => edge, ({ shape, points }) => shape === "step" && !points?.length)
-  const drawn = shownEdges.flatMap((edge) => drawEdge(edge, placed, palette, lanes.get(edge.id)) ?? [])
+  const styleByLayer=new Map(layers.map((l,index)=>[l.id,{...l,index:index+1}]))
+  const onLayer=(layer:string|undefined,svg:string)=>{
+    const opacity=styleByLayer.get(layer??"")?.opacity
+    return svg && opacity!==undefined && Number.isFinite(opacity) ? `<g opacity="${n(opacity)}">${svg}</g>`:svg
+  }
+  const drawn = shownEdges.flatMap((edge) => {
+    const drawing=drawEdge(edge,placed,palette,lanes.get(edge.id))
+    return drawing?[{...drawing,line:onLayer(edge.layer,drawing.line),label:onLayer(edge.layer,drawing.label)}]:[]
+  })
 
   // Everything that must be in view: each node with whatever hangs off it
   // (the sheets behind, the mark and the tab above, a caption below), and
@@ -933,6 +942,7 @@ export function renderWhiteboardSvg({
   // then lines, then nodes, then the labels that ride on the lines.
   const groups = all.filter(({ node }) => node.kind === "group").sort((a, b) => a.depth - b.depth)
   const others = all.filter(({ node }) => node.kind !== "group")
+  if (layers.length) others.sort((a,b)=>(styleByLayer.get(a.node.layer??"")?.index??0)-(styleByLayer.get(b.node.layer??"")?.index??0))
   const draw = { plain: plainNode, text: textNode, media: mediaNode, group: groupNode, link: linkNode }
   const renderNode = (placed: Placed) => {
     const { node, box } = placed
@@ -944,9 +954,9 @@ export function renderWhiteboardSvg({
     return highlight && node.id !== highlight ? `<g opacity=".24">${changed}</g>` : changed
   }
   const body =
-    groups.map((group) => groupNode(group, palette)).join("") +
+    groups.map((group) => onLayer(group.node.layer,groupNode(group, palette))).join("") +
     drawn.map((edge) => edge.line).join("") +
-    others.map(renderNode).join("") +
+    others.map(item=>onLayer(item.node.layer,renderNode(item))).join("") +
     drawn.map((edge) => edge.label).join("")
 
   return frame(view, body, { palette, title: title || "Whiteboard", caption: title, host, transparent, grid })

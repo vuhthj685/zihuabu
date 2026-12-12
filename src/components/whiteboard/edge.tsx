@@ -52,7 +52,7 @@ export function WhiteboardEdge({
   const from = { x: sourceX, y: sourceY }, to = { x: targetX, y: targetY }
   const route = draft ?? wb?.points
   const walls = obstacles?.flatMap((node) => {
-    if (node.id === source || node.id === target || node.data.wb.kind === "group" || node.hidden || node.data.wb.ink) return []
+    if (node.id === source || node.id === target || node.data.wb.kind === "group" || node.data.nested || node.hidden || node.data.wb.ink) return []
     const internal = flow.getInternalNode(node.id)
     return internal ? [{ ...internal.internals.positionAbsolute,
       width: internal.measured.width ?? 160, height: internal.measured.height ?? 64 }] : []

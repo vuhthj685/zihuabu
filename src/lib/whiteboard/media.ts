@@ -4,7 +4,7 @@
 // migration `canvas_media`, which repeats these numbers: Storage enforces
 // them, this file only says no sooner and in plainer words.
 
-import { personalEdition } from "@/lib/edition"
+import { personalEdition, browserEdition } from "@/lib/edition"
 import type { Translator } from "@/lib/i18n/messages"
 
 export type MediaType = "image" | "video"
@@ -28,6 +28,8 @@ const FORMATS: Record<string, { mediaType: MediaType; extension: string }> = {
 }
 
 const ATTACHMENTS: Record<string, string> = {
+  ...(browserEdition ? { bin: "application/octet-stream", txt:"text/plain", csv:"text/csv",
+    pptx:"application/vnd.openxmlformats-officedocument.presentationml.presentation", zip:"application/zip", md:"text/markdown" } : {}),
   pdf: "application/pdf",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

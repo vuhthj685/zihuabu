@@ -47,6 +47,7 @@ export type DocumentStore = {
   listDocuments?: () => { id: string; title: string; type: DocumentType }[]
   readWhiteboard?: (id: string, withImages?: boolean) => Promise<(WhiteboardContents & { mediaUrls?: Map<string, string> }) | null>
   parentsOf?: (id: string) => BoardParent[]
+  transfer?: (request: import("@/lib/whiteboard/transfer").TransferRequest) => Promise<void>
   copyBranches?: (boardId: string, objectIds: Map<string, string>) => Promise<Map<string, string>>
   renameChild?: (parentId: string, nodeId: string, previous: string, title: string) => Promise<void>
   createDescription(context: WhiteboardContext, objectId: string, title: string): Promise<Created>

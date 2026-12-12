@@ -1,11 +1,14 @@
-import { mergeUpdates } from "yjs"
+import { applyUpdate,Doc,encodeStateAsUpdate,mergeUpdates } from "yjs"
+import { transferObjects, type TransferRequest } from "@/lib/whiteboard/transfer"
+import { nodesMap,toYMap } from "@/lib/whiteboard/schema"
+import { mediaPath,parseMediaPath } from "@/lib/whiteboard/media"
 
 import type { ItemIcon } from "@/lib/item-icon"
 import type { PortableRows } from "@/lib/export/portable"
 
 export type BrowserDocument = Omit<PortableRows["documents"][number], "icon"> & { icon: ItemIcon | null; deleted: boolean }
 export type BrowserFolder = PortableRows["folders"][number] & { deleted: boolean }
-export type BrowserProject = { id: string; name: string; icon: ItemIcon | null; created?: number; modified?: number; template?: boolean; folders: BrowserFolder[]; documents: BrowserDocument[] }
+export type BrowserProject = { id: string; name: string; icon: ItemIcon | null; created?: number; modified?: number; template?: boolean; favorite?: boolean; trashed?: boolean; folders: BrowserFolder[]; documents: BrowserDocument[] }
 
 let opening: Promise<IDBDatabase> | undefined
 const stores = ["projects", "states", "files"] as const
@@ -41,8 +44,16 @@ export async function get<T>(name: Store, key: string) {
   return result<T | undefined>((await open()).transaction(name).objectStore(name).get(key))
 }
 
-export async function listProjects() {
-  return result<BrowserProject[]>((await open()).transaction("projects").objectStore("projects").getAll())
+export async function listProjects(includeTrash=false) {
+  const all=await result<BrowserProject[]>((await open()).transaction("projects").objectStore("projects").getAll())
+  return includeTrash ? all : all.filter(item=>!item.trashed)
+}
+
+export function markProject(id:string,patch:Pick<BrowserProject,"favorite"|"trashed">) {
+  return update<BrowserProject>("projects",id,old=>{
+    if (!old) throw Error("Project not found")
+    return {...old,...patch}
+  })
 }
 
 export async function put(name: Store, key: string, value: unknown) {
@@ -157,3 +168,99 @@ export async function deleteProject(project: BrowserProject) {
 
 // Storage paths retain the valid UUID shape of the project ZIP format.
 export const orgId = "ed8d8c71-5941-4eec-9dfc-5ac715d51a00"
+
+export async function transferBoardItems(projectId: string, request: TransferRequest) {
+  const childId = request.child ?? crypto.randomUUID()
+  const parentId = request.parent
+  if (childId === parentId) throw Error("Invalid target")
+  const tx = (await open()).transaction([...stores], "readwrite")
+  const states = tx.objectStore("states"),
+    projects = tx.objectStore("projects"),
+    files = tx.objectStore("files")
+  const projectRow = projects.get(projectId),
+    upper = states.get(parentId),
+    lower = states.get(childId)
+  let next: BrowserProject
+  lower.onsuccess = () => {
+    const parent = new Doc(),
+      child = new Doc()
+    try {
+      const project = projectRow.result as BrowserProject
+      if (!project || project.trashed || !project.documents.some((d) => d.id === parentId && !d.deleted)) throw Error()
+      if (upper.result) applyUpdate(parent, upper.result)
+      if (lower.result) applyUpdate(child, lower.result)
+      const rows = project.documents.slice()
+      if (request.create && request.into && !request.child) {
+        const { title, x, y } = request.create
+        if (nodesMap(parent).has(request.frame)) throw Error()
+        nodesMap(parent).set(
+          request.frame,
+          toYMap({
+            title,
+            kind: "plain",
+            width: 180,
+            height: 64,
+            x,
+            y,
+            docId: childId,
+            docType: "whiteboard",
+            expanded: true,
+            openMode: "navigate",
+          })
+        )
+        rows.push({
+          id: childId,
+          title,
+          kind: "standard",
+          type: "whiteboard",
+          folder_id: null,
+          parent_document_id: parentId,
+          parent_object_id: request.frame,
+          position: Date.now(),
+          icon: null,
+          deleted: false,
+        })
+      }
+      const row = rows.find((item) => item.id === childId && !item.deleted)
+      if (
+        !row ||
+        row.parent_document_id !== parentId ||
+        row.parent_object_id !== request.frame ||
+        nodesMap(parent).get(request.frame)?.get("docId") !== childId
+      )
+        throw Error()
+      const from = request.into ? parentId : childId,
+        to = request.into ? childId : parentId
+      const copied = new Map<string, string>()
+      const moved = transferObjects(parent, child, request, (path) => {
+        if (!parseMediaPath(path) || !path.startsWith(orgId + "/" + projectId + "/")) throw Error()
+        if (copied.has(path)) return copied.get(path)!
+        const dest = mediaPath({ orgId, projectId, documentId: to }, crypto.randomUUID(), path.split(".").pop()!)
+        const original = files.get(path)
+        original.onsuccess = () => {
+          if (!original.result) tx.abort()
+          else files.add(original.result, dest)
+        }
+        copied.set(path, dest)
+        return dest
+      })
+      next = {
+        ...project,
+        modified: Date.now(),
+        documents: rows.map((d) =>
+          d.parent_document_id === from && d.parent_object_id && moved.has(d.parent_object_id) ? { ...d, parent_document_id: to } : d
+        ),
+      }
+      states.put(encodeStateAsUpdate(parent), parentId)
+      states.put(encodeStateAsUpdate(child), childId)
+      projects.put(next, projectId)
+    } catch {
+      tx.abort()
+    } finally {
+      parent.destroy()
+      child.destroy()
+    }
+  }
+  await committed(tx)
+  return { project: next!, childId }
+}

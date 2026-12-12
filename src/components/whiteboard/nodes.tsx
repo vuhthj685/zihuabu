@@ -242,7 +242,7 @@ function NameField({ id, title, className }: { id: string; title: string; classN
         rename(id, next)
       }}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return
         const how: NameEnd | null =
           event.key === "Enter" ? "keep" : event.key === "Tab" ? (event.shiftKey ? "below" : "right") : event.key === "Escape" ? "cancel" : null
         if (!how) return
@@ -286,11 +286,18 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
   // React Flow measures where the handles are when a node changes size. A
   // change of shape moves them too, and it has to be told.
   const updateNodeInternals = useUpdateNodeInternals()
-  useEffect(() => updateNodeInternals(id), [id, wb.shape, updateNodeInternals])
+  // React Flow measures each new node on mount. Repeating that query once
+  // per shape stalls the first paint of a large document.
+  const measuredShape=useRef(wb.shape)
+  useEffect(() => {
+    if (measuredShape.current===wb.shape) return
+    measuredShape.current=wb.shape
+    updateNodeInternals(id)
+  }, [id, wb.shape, updateNodeInternals])
 
   // The name gives way before the folder path does: two lines with a path,
   // three without, and never more than the shape has room for.
-  const isPin = wb.id.startsWith("pin:")
+  const isPin = wb.id.split("/").at(-1)!.startsWith("pin:") || wb.id.includes("/pin%3A")
   const lines = linesThatFit(geometry.text.height - (wb.path ? PATH_ROOM : 0), wb.fontSize ? wb.fontSize * 1.375 : LINE_HEIGHT, wb.path ? 2 : 3)
 
   return (
@@ -360,6 +367,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
           </span>
         )}
       </div>
+      {!!wb.attachments?.length && <span className="absolute right-1 bottom-0.5 rounded bg-sheet px-1 text-[10px] text-cobalt" aria-label={translate("Attachments")}>↗ {wb.attachments.length}</span>}
       <Corner wb={wb} at={geometry.badge} />
       <Handles visible={selected} anchors={geometry.anchors} />
     </div>

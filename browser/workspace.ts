@@ -11,17 +11,32 @@ import { translateBrowser } from "./browser-language"
 import { imageDataForCanvas } from "./image-data"
 import { uuidV5 } from "@/lib/whiteboard/description-document"
 
-import { get, saveState, updateProject, type BrowserDocument, type BrowserProject } from "./database"
+import { get, saveState, transferBoardItems, updateProject, type BrowserDocument, type BrowserProject } from "./database"
 
 const nothingSaved = "This browser could not save the changes."
 
+// Every visible canvas contributes to the same project save indicator.
+const saving = new Map<string,Set<BrowserDocumentProvider>>()
 class BrowserDocumentProvider implements DocProvider {
   readonly doc = new Doc()
   readonly awareness = new Awareness(this.doc)
   readonly peers = []
   readonly viewers = 0
   get status() { return this.loaded ? "connected" as const : "connecting" as const }
-  saveStatus: SaveStatus = "saved"
+  private ownStatus: SaveStatus = "saved"
+  private group: Set<BrowserDocumentProvider>
+  get saveStatus():SaveStatus {
+    let state:SaveStatus="saved"
+    for (const peer of this.group) {
+      if (peer.ownStatus==="error") return "error"
+      if (peer.ownStatus==="saving") state="saving"
+    }
+    return state
+  }
+  private set saveStatus(status:SaveStatus) {
+    this.ownStatus=status
+    for(const peer of this.group) if (peer!==this) peer.notify()
+  }
   loaded = false
 
   private listeners = new Set<() => void>()
@@ -29,6 +44,9 @@ class BrowserDocumentProvider implements DocProvider {
   private closed = false
 
   constructor(id: string, projectId: string) {
+    this.group = saving.get(projectId) ?? new Set()
+    this.group.add(this)
+    saving.set(projectId,this.group)
     const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(`zihuabu-document:${id}`)
     const refresh = () => void get<Uint8Array>("states", id).then((state) => {
       if (state && !this.closed) applyUpdate(this.doc, state, "browser-refresh")
@@ -43,6 +61,9 @@ class BrowserDocumentProvider implements DocProvider {
     window.addEventListener("zihuabu-document-edit", onRefresh)
     this.doc.on("destroy", () => {
       window.removeEventListener("zihuabu-document-edit", onRefresh)
+      this.group.delete(this)
+      if (!this.group.size) saving.delete(projectId)
+      for(const peer of this.group) peer.notify()
       channel?.close()
       toast.dismiss(`different-tab:${id}`)
     })
@@ -80,6 +101,14 @@ class BrowserDocumentProvider implements DocProvider {
   setUser() {}
   destroy() { this.closed = true; this.doc.destroy(); this.listeners.clear() }
 }
+
+if (typeof window !== "undefined") window.addEventListener("beforeunload",event=>{
+  for (const group of saving.values()) for (const peer of group) if(peer.saveStatus!=="saved") {
+    event.preventDefault()
+    event.returnValue=true
+    return
+  }
+})
 
 export function visibleDocuments(project: BrowserProject) {
   const docs = new Map(project.documents.map((item) => [item.id, item]))
@@ -153,6 +182,21 @@ export function workspace(initial: BrowserProject, untitled: string) {
       const item = find(id)
       return item?.parent_document_id && item.parent_object_id
         ? [{ boardId: item.parent_document_id, nodeId: item.parent_object_id }] : []
+    },
+    async transfer(request) {
+      if ([...(saving.get(project.id)??[])].some(p=>p.saveStatus==="error")) throw Error(nothingSaved)
+      const result=await transferBoardItems(project.id,request)
+      project=result.project
+      notify()
+      for (const id of [request.parent,result.childId]) {
+        window.dispatchEvent(new CustomEvent("zihuabu-document-edit",{detail:id}))
+        if (typeof BroadcastChannel!=="undefined") {
+          const channel=new BroadcastChannel("zihuabu-document:"+id)
+          channel.postMessage("saved")
+          channel.close()
+        }
+      }
+      window.dispatchEvent(new Event("zihuabu-stored"))
     },
     async copyBranches(boardId, ids) {
       const copy = await (await import("./copy-branches")).copyBranches(project, boardId, ids)

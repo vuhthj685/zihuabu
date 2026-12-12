@@ -1,7 +1,7 @@
 import { canvasOptions, type WbNode, type WbEdge } from "./schema"
 import type { Doc } from "yjs"
 
-export type Layer = { id: string; title: string; hidden: boolean }
+export type Layer = { id: string; title: string; hidden: boolean; locked?:boolean; opacity?:number }
 export const baseLayer = "base"
 
 export function readLayers(doc: Doc) {
@@ -11,7 +11,7 @@ export function readLayers(doc: Doc) {
   return value.flatMap((row): Layer[] => {
     if (!row || typeof row.id !== "string" || typeof row.title !== "string" || ids.has(row.id)) return []
     ids.add(row.id)
-    return [{ id: row.id, title: row.title.slice(0, 120), hidden: row.hidden === true }]
+    return [{ id: row.id, title: row.title.slice(0, 120), hidden: row.hidden === true,...(row.locked===true?{locked:true}:{}),...(Number.isFinite(row.opacity)?{opacity:Math.max(.1,Math.min(1,row.opacity))}:{}) }]
   })
 }
 

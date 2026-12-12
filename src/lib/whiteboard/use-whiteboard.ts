@@ -68,7 +68,7 @@ function objectsOf(yNodes: Y.Map<Y.Map<unknown>>, yEdges: Y.Map<Y.Map<unknown>>)
 }
 
 // React Flow needs a parent before its children.
-function parentsFirst(nodes: WbNode[]) {
+export function parentsFirst(nodes: WbNode[]) {
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const depth = (node: WbNode, seen = new Set<string>()): number => {
     const parent = node.parentId ? byId.get(node.parentId) : undefined
@@ -86,7 +86,7 @@ export function nodeLabel(wb: WbNode) {
   return wb.kind === "plain" ? "Box" : wb.kind === "text" ? "Text" : "Group"
 }
 
-function toFlowNode(wb: WbNode, depth: number, existing: FlowNode | undefined, known: Set<string>, translate: Translator): FlowNode {
+export function toFlowNode(wb: WbNode, depth: number, existing: FlowNode | undefined, known: Set<string>, translate: Translator): FlowNode {
   // A parent that no longer exists (deleted by someone else) is ignored.
   const parentId = wb.parentId && known.has(wb.parentId) ? wb.parentId : undefined
   return {
@@ -114,7 +114,7 @@ function toFlowNode(wb: WbNode, depth: number, existing: FlowNode | undefined, k
   }
 }
 
-function toFlowEdge(
+export function toFlowEdge(
   wb: WbEdge,
   existing: FlowEdge | undefined,
   titleOf: (nodeId: string) => string,
@@ -155,8 +155,8 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   const options = useMemo(() => canvasOptions(doc), [doc])
   const [layers, setLayers] = useState(() => readLayers(doc))
   const [activeLayer, setActiveLayer] = useState<string | null>(null)
-  const layer = activeLayer === baseLayer || layers.some((row) => row.id === activeLayer && !row.hidden)
-    ? activeLayer ?? baseLayer : layers.filter((row) => !row.hidden).at(-1)?.id ?? baseLayer
+  const layer = activeLayer === baseLayer || layers.some((row) => row.id === activeLayer && !row.hidden && !row.locked)
+    ? activeLayer ?? baseLayer : layers.filter((row) => !row.hidden && !row.locked).at(-1)?.id ?? baseLayer
   useEffect(() => {
     const refresh = () => setLayers(readLayers(doc))
     refresh()
@@ -641,6 +641,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   return {
     nodes,
     edges,
+    undoManager,
     layers, layer, setActiveLayer, updateLayers, moveToLayer, removeLayer, addInk, reconnect,
     setNodes,
     setEdges,

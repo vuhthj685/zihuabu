@@ -1,6 +1,8 @@
 import { inflateSync, strFromU8 } from "fflate"
 import { Doc, encodeStateAsUpdate } from "yjs"
 
+import { listZip,readZipEntry } from "@/lib/import/zip"
+import type { Layer } from "@/lib/whiteboard/layers"
 import { drawDiagram } from "@/lib/mermaid/draw"
 import { parseMermaid } from "@/lib/mermaid/parse"
 import { fromBase64 } from "@/lib/sync/encoding"
@@ -10,7 +12,7 @@ import { canvasOptions, edgesMap, nodesMap, toYMap, type WbEdge, type WbNode } f
 
 import { addProject, orgId, type BrowserDocument, type BrowserProject } from "./database"
 
-type Scene = { nodes: WbNode[]; edges: WbEdge[]; warnings: number; images: Map<string, Blob>; aliases: Map<string, string> }
+type Scene = { layers?:Map<string|null,Layer[]>; nodes: WbNode[]; edges: WbEdge[]; warnings: number; images: Map<string, Blob>; aliases: Map<string, string> }
 type Position = { x: number; y: number; width: number; height: number }
 
 function blank(): Scene { return { nodes: [], edges: [], warnings: 0, images: new Map(), aliases: new Map() } }
@@ -176,9 +178,185 @@ function drawio(text: string) {
   return scene
 }
 
-export async function importDiagram(text: string, type: "mermaid" | "excalidraw" | "drawio", name: string) {
+
+type DrillNode = {
+  id: string
+  label?: string
+  type?: string
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  portOf?: string
+  notes?: string
+  childDiagramId?: string
+  expanded?: object
+  layerId?: string
+  fontSize?: number
+  rotation?: number
+  presentSkip?: boolean
+  src?: string
+  points?: { x: number; y: number }[]
+}
+type DrillEdge = {
+  id?: string
+  from: { nodeId: string }
+  to: { nodeId: string }
+  label?: string
+  arrowType?: string
+  edgeStyle?: string
+  lineStyle?: string
+  layerId?: string
+  waypoints?: { x: number; y: number }[]
+}
+type DrillSheet = { nodes: DrillNode[]; edges: DrillEdge[]; layers?: { id: string; name?: string; title?: string; hidden?: boolean }[] }
+const invalidDiagram = "The imported diagram has an invalid group structure."
+const plainText = (value: unknown) => (typeof value === "string" ? value.slice(0, 16000) : "")
+export function drillFlow(text: string) {
+  const data = JSON.parse(text) as { rootDiagramId: string; diagrams: Record<string, DrillSheet> }
+  const scene = blank()
+  scene.layers = new Map()
+  const parents = new Map<string, string | null>()
+  const reading = new Set<string>()
+  function read(key: string, parentId: string | null, depth: number, ports = new Map<string, string>()) {
+    if (depth > 128 || parents.has(key) || typeof key !== "string" || !Object.hasOwn(data.diagrams, key)) throw Error(invalidDiagram)
+    const sheet = data.diagrams[key]
+    if (
+      !Array.isArray(sheet.nodes) ||
+      !Array.isArray(sheet.edges) ||
+      scene.nodes.length + sheet.nodes.length > 12000 ||
+      scene.edges.length + sheet.edges.length > 24000
+    )
+      throw Error(invalidDiagram)
+    parents.set(key, parentId)
+    reading.add(key)
+    const ids = new Map<string, string>()
+    const layers = new Map<string, string>()
+    scene.layers!.set(
+      parentId,
+      (sheet.layers ?? []).map((row) => {
+        const id = crypto.randomUUID()
+        layers.set(row.id, id)
+        return { id, title: plainText(row.name ?? row.title), hidden: !!row.hidden }
+      })
+    )
+    const ends = new Map<string, Map<string, string>>()
+    for (const [i, n] of sheet.nodes.entries()) {
+      if (typeof n.id !== "string" || !n.id || ids.has(n.id)) throw Error(invalidDiagram)
+      const boundary = n.portOf && ports.get(n.portOf)
+      if (n.portOf && !boundary) scene.warnings++
+      const id = boundary || (n.type === "pin" ? "pin:" : "") + crypto.randomUUID()
+      ids.set(n.id, id)
+      const nested = n.childDiagramId
+      const image = n.type === "image" && typeof n.src === "string" ? imageData(n.src) : null
+      if (image) scene.images.set(id, image)
+      if ((n.type === "image" && !image) || !["rect", "circle", "text", "image", "diamond", "draw", "pin", undefined].includes(n.type))
+        scene.warnings++
+      const position = rect({ x: n.x ?? (i % 5) * 220, y: n.y ?? Math.floor(i / 5) * 120, width: n.w, height: n.h })
+      if (n.type === "pin") position.width = position.height = 16
+      scene.nodes.push(
+        box(id, plainText(n.label), position, {
+          kind: nested ? "group" : image ? "media" : n.type === "text" ? "text" : "plain",
+          parentId,
+          shape: n.type === "circle" || n.type === "pin" ? "ellipse" : n.type === "diamond" ? "diamond" : "rectangle",
+          layer: layers.get(n.layerId ?? ""),
+          description: plainText(n.notes),
+          skipInPresentation: !!n.presentSkip,
+          rotation: Number.isFinite(n.rotation) ? n.rotation : 0,
+          fontSize: Number.isFinite(n.fontSize) ? n.fontSize : undefined,
+          ...(nested && n.expanded ? { expanded: true, expandedWidth: position.width, expandedHeight: position.height } : {}),
+          ...(n.type === "draw" && Array.isArray(n.points) ? { ink: n.points.slice(0, 6000).flatMap((p) => [p.x, p.y]) } : {}),
+        })
+      )
+    }
+    for (const e of sheet.edges) {
+      const a = ids.get(e.from.nodeId),
+        b = ids.get(e.to.nodeId)
+      if (!a || !b) {
+        scene.warnings++
+        continue
+      }
+      const edge = line(a, b, plainText(e.label), {
+        layer: layers.get(e.layerId ?? ""),
+        direction: e.arrowType === "bidirectional" ? "both" : e.arrowType === "undirected" ? "none" : "forward",
+        stroke: e.lineStyle === "dashed" || e.lineStyle === "dotted" ? e.lineStyle : "solid",
+        shape: e.edgeStyle === "straight" ? "straight" : e.edgeStyle === "orthogonal" ? "step" : "spline",
+        points: Array.isArray(e.waypoints)
+          ? e.waypoints.slice(0, 500).filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+          : undefined,
+      })
+      scene.edges.push(edge)
+      if (e.id)
+        for (const id of [a, b]) {
+          if (!ends.has(id)) ends.set(id, new Map())
+          ends.get(id)!.set(e.id, portId(edge.id, id === a ? "out" : "in"))
+        }
+    }
+    for (const n of sheet.nodes)
+      if (n.childDiagramId) {
+        const id = ids.get(n.id)!
+        if (reading.has(n.childDiagramId)) throw Error(invalidDiagram)
+        const owner = parents.get(n.childDiagramId)
+        if (owner) {
+          scene.aliases.set(id, owner)
+          scene.nodes.find((item) => item.id === id)!.kind = "plain"
+        } else read(n.childDiagramId, id, depth + 1, ends.get(id))
+      }
+    reading.delete(key)
+  }
+  read(data.rootDiagramId, null, 0)
+  if (Object.keys(data.diagrams).length !== parents.size) scene.warnings++
+  return scene
+}
+
+type Topic = {
+  title?: string
+  children?: { attached?: Topic[]; detached?: Topic[] }
+  notes?: { plain?: { content?: string } }
+  image?: unknown
+}
+export async function readXmindFile(file: Blob) {
+  const entry = (await listZip(file)).find((e) => e.name === "content.json")
+  if (!entry) throw Error("Only modern mind map files with a JSON sheet are supported.")
+  const content = await readZipEntry(file, entry, 16000000)
+  if (!content) throw Error(invalidDiagram)
+  return new TextDecoder().decode(content)
+}
+export function xmind(text: string) {
+  const sheets = JSON.parse(text) as { rootTopic: Topic; title?: string; relationships?: unknown[] }[]
+  if (!Array.isArray(sheets) || sheets.length > 256) throw Error(invalidDiagram)
+  const scene = blank()
+  for (const [i, sheet] of sheets.entries()) {
+    const parentId = sheets.length > 1 ? crypto.randomUUID() : null
+    if (parentId)
+      scene.nodes.push(box(parentId, plainText(sheet.title), rect({ x: (i % 4) * 240, y: Math.floor(i / 4) * 120 }), { kind: "group" }))
+    let row = 0
+    function visit(topic: Topic, level: number, source?: string): number {
+      if (!topic || level > 128 || scene.nodes.length >= 12000) throw Error(invalidDiagram)
+      const id = crypto.randomUUID()
+      const n = box(id, plainText(topic.title), rect({ x: level * 252, width: 192 }), {
+        parentId,
+        description: plainText(topic.notes?.plain?.content),
+      })
+      scene.nodes.push(n)
+      if (topic.image) scene.warnings++
+      if (source) scene.edges.push(line(source, id))
+      const children = [...(topic.children?.attached ?? []), ...(topic.children?.detached ?? [])]
+      const positions = children.map((c) => visit(c, level + 1, id))
+      n.y = positions.length ? (positions[0] + positions.at(-1)!) / 2 : row++ * 108
+      return n.y
+    }
+    if (sheet.relationships?.length) scene.warnings += sheet.relationships.length
+    visit(sheet.rootTopic, 0)
+  }
+  return scene
+}
+export type DiagramKind = "mermaid" | "excalidraw" | "drawio" | "drillflow" | "xmind"
+export async function importDiagram(text: string, type: DiagramKind, name: string) {
   let scene: Scene
-  if (type === "excalidraw") scene = excalidraw(text)
+  if (type==="drillflow") scene=drillFlow(text)
+  else if (type==="xmind") scene=xmind(text)
+  else if (type === "excalidraw") scene = excalidraw(text)
   else if (type === "drawio") scene = drawio(text)
   else {
     const result = parseMermaid(text)
@@ -265,6 +443,7 @@ export async function importDiagram(text: string, type: "mermaid" | "excalidraw"
     const project: BrowserProject = { id: projectId, name, icon: null, folders: [], documents: rows }
     const states = new Map<string, Uint8Array>()
     for (const [scope, doc] of docs) {
+      if (scene.layers?.has(scope)) canvasOptions(doc).set("layers",scene.layers.get(scope))
       if (scene.warnings) canvasOptions(doc).set("importWarnings", scene.warnings)
       states.set(scope ? documentIds.get(scope)! : id, encodeStateAsUpdate(doc))
     }

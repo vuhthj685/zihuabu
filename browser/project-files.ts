@@ -40,7 +40,9 @@ function textForExport(doc: Doc, title: string, origin: string) {
 }
 
 export async function projectZip(project: BrowserProject, locale: Locale) {
-  const origin = location.origin
+  // Local previews have an opaque origin. Keep file-system paths out of archives.
+  const offline=location.protocol==="file:"
+  const origin = offline ? "https://zihuabu.invalid" : location.origin
   const liveFolders = new Map(project.folders.map((folder) => [folder.id, folder]))
   const portable: PortableRows = {
     icon: project.icon,
@@ -69,7 +71,10 @@ export async function projectZip(project: BrowserProject, locale: Locale) {
           if (row.type === "text") yield { id, title, type: "text", state, ...textForExport(doc, title, origin) }
           else {
             const contents = readWhiteboard(doc)
-            const media = contents.nodes.flatMap((node) => node.mediaPath ? [{ name: node.title || node.alt, path: node.mediaPath, url: `${origin}${mediaHref(node.mediaPath)}` }] : [])
+            const media = contents.nodes.flatMap(node => [
+              ...(node.mediaPath ? [{name:node.title || node.alt,path:node.mediaPath}]:[]),
+              ...(node.attachments??[])
+            ]).map(file=>({...file,url:origin+mediaHref(file.path)}))
             const svg = renderWhiteboardSvg({ ...contents, title, theme: "light", host: location.host,
               emptyMessage: locale === "zh-CN" ? "空白画布" : "Empty whiteboard" })
             yield { ...contents, id, title, type: "whiteboard", state, svg, media, links: {} }
@@ -80,7 +85,7 @@ export async function projectZip(project: BrowserProject, locale: Locale) {
     sign: async (paths) => new Map(paths.map((path) => [path, path])),
     download: async (path) => (await readFile(path)) ?? null,
   }
-  const zip = await buildProjectZip({ source, origin, browser: { locale, url: location.href.split("#")[0] } })
+  const zip = await buildProjectZip({ source, origin, browser: { locale, url: offline ? (locale==="zh-CN"?"子画布离线预览":"Subcanvas offline preview") : location.href.split("#")[0] } })
   if (!zip.restorable) throw new Error("The project ZIP could not be completed. Check whether all attachments are available.")
   return zip
 }

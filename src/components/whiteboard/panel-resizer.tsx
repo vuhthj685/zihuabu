@@ -25,11 +25,14 @@ export function usePanelWidth(area: React.RefObject<HTMLElement | null>) {
 
   useEffect(() => {
     if (!area.current) return
-    const observer = new ResizeObserver(([entry]) =>
-      setMax(Math.max(MIN_WIDTH, Math.round(entry.contentRect.width * MAX_SHARE)))
-    )
+    let queued=0
+    const observer = new ResizeObserver(([entry]) => {
+      const limit=Math.max(MIN_WIDTH,Math.round(entry.contentRect.width*MAX_SHARE))
+      cancelAnimationFrame(queued)
+      queued=requestAnimationFrame(()=>setMax(limit))
+    })
     observer.observe(area.current)
-    return () => observer.disconnect()
+    return () => {observer.disconnect();cancelAnimationFrame(queued)}
   }, [area])
 
   function resize(next: number) {

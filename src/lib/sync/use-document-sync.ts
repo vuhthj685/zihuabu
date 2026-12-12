@@ -68,6 +68,11 @@ function release(store: DocumentStore, documentId: string) {
   }, RELEASE_DELAY_MS)
 }
 
+export function retainDocument(store: DocumentStore, id: string) {
+  acquire(store, id, false)
+  return { provider: storeEntries.get(store)!.get(id)!.provider, release: () => release(store, id) }
+}
+
 export function useDocumentSync(documentId: string, readOnly: boolean) {
   const store = useDocumentStore()
   useEffect(() => {
