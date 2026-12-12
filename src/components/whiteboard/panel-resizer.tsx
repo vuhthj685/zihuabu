@@ -13,8 +13,10 @@ const MAX_SHARE = 0.6
 const KEY_STEP = 24
 
 function storedWidth() {
-  const stored = Number(localStorage.getItem(WIDTH_KEY))
-  return stored >= MIN_WIDTH ? stored : DEFAULT_WIDTH
+  try {
+    const stored = Number(localStorage.getItem(WIDTH_KEY))
+    return stored >= MIN_WIDTH ? stored : DEFAULT_WIDTH
+  } catch { return DEFAULT_WIDTH }
 }
 
 // The side panel's width, remembered in this browser. `area` is the element
@@ -40,7 +42,7 @@ export function usePanelWidth(area: React.RefObject<HTMLElement | null>) {
     if (!Number.isFinite(next)) return
     const clamped = Math.min(max, Math.max(MIN_WIDTH, Math.round(next)))
     setWidth(clamped)
-    localStorage.setItem(WIDTH_KEY, String(clamped))
+    try { localStorage.setItem(WIDTH_KEY, String(clamped)) } catch { /* optional */ }
   }
 
   // A width saved on a wide screen still fits a narrow one.

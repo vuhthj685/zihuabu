@@ -16,14 +16,14 @@ import { KEYS } from "./hint-bar"
 const OPEN_KEY = "subcanvas:shortcuts-open"
 
 export function storedShortcutsOpen() {
-  return localStorage.getItem(OPEN_KEY) === "true"
+  try { return localStorage.getItem(OPEN_KEY) === "true" } catch { return false }
 }
 
 export function useShortcutsOpen() {
   const [open, setOpen] = useState(storedShortcutsOpen)
   const change = (next: boolean) => {
     setOpen(next)
-    localStorage.setItem(OPEN_KEY, String(next))
+    try { localStorage.setItem(OPEN_KEY, String(next)) } catch { /* optional */ }
   }
   return [open, change] as const
 }

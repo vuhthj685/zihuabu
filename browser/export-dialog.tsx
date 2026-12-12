@@ -5,6 +5,7 @@ import { useTranslations } from "@/lib/i18n/client"
 import type { Locale } from "@/lib/i18n/locale"
 
 import type { BrowserProject } from "./database"
+import { unsavedMessage } from "./workspace"
 import { downloadFile } from "./project-files"
 import { exportFormat, type ExportOptions } from "./exports"
 
@@ -32,16 +33,16 @@ export function ExportDialog({ open, onOpen, project, document, locale }: {
         setStatus("Copied to clipboard.")
       } else {
         downloadFile(output.blob, output.name)
-        setStatus("File exported.")
+        setStatus("Download started.")
       }
-    } catch { setStatus("The file could not be exported.") }
+    } catch (error) { setStatus(error instanceof Error && error.message === unsavedMessage ? unsavedMessage : "The file could not be exported.") }
     finally { setBusy(false) }
   }
-  return <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpen(next) }}>
-    <DialogContent className="sm:max-w-md">
+  return <Dialog open={open} onOpenChange={(next) => { if (!busy) { setStatus(""); onOpen(next) } }}>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
       <DialogTitle>{t("Export formats")}</DialogTitle>
       <label className="grid gap-1">{t("File format")}
-        <select value={format} onChange={(event) => { const next = event.target.value as ExportOptions["format"]; setOptions({ ...options, format: next, all: next === "pdf" || next === "json", editable: false }) }}
+        <select disabled={busy} value={format} onChange={(event) => { const next = event.target.value as ExportOptions["format"]; setOptions({ ...options, format: next, all: next === "pdf" || next === "json", editable: false }) }}
           className="rounded border border-rule bg-sheet p-2">
           <option value="svg">SVG</option><option value="png">PNG</option><option value="pdf">PDF</option>
           <option value="markdown">{t("Markdown outline")}</option><option value="mermaid">Mermaid</option><option value="json">{t("Editable JSON backup")}</option>

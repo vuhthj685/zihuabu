@@ -21,10 +21,16 @@ export function CommandDialog({ open, onOpen, commands }: { open: boolean; onOpe
       <DialogTitle>{t("Command palette")}</DialogTitle>
       <Input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setFocus(0) }} placeholder={t("Type a command")} autoFocus
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown") { event.preventDefault(); setFocus(Math.min(items.length - 1, focus + 1)) }
-          if (event.key === "ArrowUp") { event.preventDefault(); setFocus(Math.max(0, focus - 1)) }
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault()
+            const next = Math.max(0, Math.min(items.length - 1, focus + (event.key === "ArrowDown" ? 1 : -1)))
+            setFocus(next)
+            event.currentTarget.closest("[role=dialog]")?.querySelectorAll("li")[next]?.scrollIntoView({ block: "nearest" })
+          }
           if (event.key === "Enter") { event.preventDefault(); run(items[focus]) }
         }} />
+      {!items.length && <p role="status" className="text-sm text-graphite">{t("No matching commands. Try a shorter keyword.")}</p>}
       <ul className="max-h-[50vh] overflow-auto">
         {items.map((item, index) => <li key={item.key}><button type="button" onMouseEnter={() => setFocus(index)} onClick={() => run(item)}
           className={`flex w-full justify-between gap-2 rounded px-2 py-1.5 text-left ${index === focus ? "bg-accent" : ""}`}>
@@ -82,6 +88,7 @@ export function SettingsDialog({ open, onOpen, commands }: { open: boolean; onOp
         <button type="button" className="rounded border border-rule px-2 py-1"
           title={t("Press a key to set the shortcut. Delete clears it.")}
           onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.keyCode === 229) return
             if (["Escape", "Tab", "Control", "Meta", "Alt", "Shift"].includes(event.key)) return
             event.preventDefault()
             event.stopPropagation()

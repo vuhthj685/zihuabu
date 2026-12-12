@@ -20,10 +20,13 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
   const [exactCase, setExactCase] = useState(false)
   const [whole, setWhole] = useState(false)
   const [hits, setHits] = useState<SearchHit[]>([])
+  const [completed, setCompleted] = useState("")
   const [request, setRequest] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const [canUndo, setCanUndo] = useState(false)
+  const searchKey = JSON.stringify([query, all, exactCase, whole, request])
+  const searching = !!query.trim() && completed !== searchKey
   const undo = useRef<(() => Promise<void>) | null>(null)
 
   useEffect(() => {
@@ -31,15 +34,20 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
     const controller = new AbortController()
     const timer = setTimeout(() => {
       void findInProjects(all ? null : projectId ?? null, query, { exactCase, whole }, controller.signal)
-        .then((rows) => { if (!controller.signal.aborted) setHits(rows) }, () => {
-          if (!controller.signal.aborted) setError(true)
+        .then((rows) => {
+          if (controller.signal.aborted) return
+          setHits(rows)
+          setCompleted(searchKey)
+        }, () => {
+          if (!controller.signal.aborted) { setError(true); setHits([]); setCompleted(searchKey) }
         })
     }, 160)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [open, all, projectId, query, exactCase, whole, request])
+  }, [open, all, projectId, query, exactCase, whole, request, searchKey])
 
   async function apply(items: SearchHit[], first: boolean) {
-    if (busy || !items.length || !query.trim()) return
+    if (busy || searching || !items.length || !query.trim()) return
+    if (!first && !replacement && !window.confirm(t("Remove “{0}” from all {1} matching entries?", query, items.length))) return
     setBusy(true)
     setError(false)
     try {
@@ -51,7 +59,8 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
     finally { setBusy(false) }
   }
   async function undoLast() {
-    if (!undo.current) return
+    if (!undo.current || busy) return
+    setBusy(true)
     setError(false)
     try {
       await undo.current()
@@ -60,9 +69,10 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
       await reload?.()
       setRequest((n) => n + 1)
     } catch { setError(true) }
+    finally { setBusy(false) }
   }
-  return <Dialog open={open} onOpenChange={onOpen}>
-    <DialogContent className="sm:max-w-xl">
+  return <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpen(next) }}>
+    <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
       <DialogTitle className="flex items-center gap-2"><Search size={19} />{t("Search canvases and documents")}</DialogTitle>
       <Input value={query} type="search" placeholder={t("Search nodes, connections and notes")} autoFocus maxLength={160}
         onChange={(event) => { setHits([]); setError(false); setQuery(event.target.value) }} />
@@ -75,13 +85,15 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
         <Button size="sm" variant="outline" onClick={() => setReplace(!replace)}>{t("Replace")}</Button>
         {replace && <>
           <Input className="min-w-24 flex-1" value={replacement} placeholder={t("Replace with")} maxLength={180} onChange={(event) => setReplacement(event.target.value)} />
-          <Button size="sm" disabled={busy || !hits.length} onClick={() => void apply(hits, false)}>{t("Replace all")}</Button>
+          <Button size="sm" disabled={busy || searching || !hits.length || hits.length === 1600} onClick={() => void apply(hits, false)}>{t("Replace all")}</Button>
           {canUndo && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void undoLast()}>{t("Undo replacement")}</Button>}
         </>}
       </div>}
       {error && <p role="alert" className="text-destructive">{t("The search or replacement could not finish.")}</p>}
+      {searching && <p role="status" className="text-graphite">{t("Searching…")}</p>}
+      {!searching && hits.length === 1600 && <p role="status">{t("Showing the first 1,600 matches. Refine your search before replacing.")}</p>}
       <ul className="max-h-[50vh] space-y-1 overflow-auto">
-        {hits.map((hit, index) => <li key={`${hit.document}:${hit.object}:${hit.field}`} className="flex items-center gap-1 rounded-md border border-rule px-1">
+        {!searching && hits.map((hit, index) => <li key={`${hit.document}:${hit.object}:${hit.field}`} className="flex items-center gap-1 rounded-md border border-rule px-1">
           <button type="button" className="min-w-0 flex-1 rounded px-2 py-1.5 text-left hover:bg-accent"
             onClick={() => { go(hit); onOpen(false) }}>
             <span className="block truncate text-xs text-graphite">{hit.path}</span>
@@ -91,7 +103,7 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
             : <ArrowUpRight className="mr-1 size-4 text-graphite" />}
         </li>)}
       </ul>
-      {query.trim() && !hits.length && <p className="text-graphite">{t("No results")}</p>}
+      {query.trim() && !searching && !error && !hits.length && <p className="text-graphite">{t("No results")}</p>}
     </DialogContent>
   </Dialog>
 }

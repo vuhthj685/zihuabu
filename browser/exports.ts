@@ -13,7 +13,7 @@ import { renderWhiteboardSvg } from "@/lib/whiteboard/render-svg"
 import { get, type BrowserProject } from "./database"
 import { imageDataForCanvas } from "./image-data"
 import { downloadFile, projectZip } from "./project-files"
-import { visibleDocuments } from "./workspace"
+import { savedProject, visibleDocuments } from "./workspace"
 
 type Format = "svg" | "png" | "pdf" | "markdown" | "mermaid" | "json"
 export type ExportOptions = { format: Format; all: boolean; editable: boolean; theme: "light" | "dark"; transparent: boolean; grid: boolean; copy: boolean }
@@ -127,6 +127,7 @@ function pdf(images: { bytes: Uint8Array<ArrayBuffer>; width: number; height: nu
 }
 
 export async function exportFormat(project: BrowserProject, id: string, locale: Locale, options: ExportOptions) {
+  project = await savedProject(project.id)
   const boards = new Map<string, { title: string; parent: string | null; item: ReturnType<typeof readWhiteboard> }>()
   const rows = visibleDocuments(project)
   if (options.format === "json") {
@@ -255,9 +256,7 @@ export async function saveProjectFile(project: BrowserProject, id: string, local
   const target = fileTarget?.id === project.id ? fileTarget : null
   if (!choose && !target) return false
   async function snapshot() {
-    const latest = await get<BrowserProject>("projects", project.id)
-    if (!latest) throw new Error("This project is no longer available.")
-    return exportFormat(latest, id, locale, { format: "json", all: true, editable: true, theme: "light", transparent: false, grid: false, copy: false })
+    return exportFormat(project, id, locale, { format: "json", all: true, editable: true, theme: "light", transparent: false, grid: false, copy: false })
   }
   if (target) {
     const write = target.pending.catch(() => {}).then(async () => {
@@ -271,6 +270,7 @@ export async function saveProjectFile(project: BrowserProject, id: string, local
   } else {
     const output = await snapshot()
     downloadFile(output.blob, output.name)
+    return "download"
   }
-  return true
+  return "saved"
 }

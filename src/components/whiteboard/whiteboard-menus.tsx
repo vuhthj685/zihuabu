@@ -78,6 +78,10 @@ export function WhiteboardTools({
       // Its menus open outside the canvas; the keys pressed in them are theirs.
       className="flex items-center gap-0.5 rounded-xl border border-rule bg-sheet p-1 shadow-sm"
     >
+      {browserEdition && !locked && <>
+        <Button variant="ghost" size="icon" title={translate("Undo")} aria-label={translate("Undo")} onClick={onUndo}><Undo2 /></Button>
+        <Button variant="ghost" size="icon" title={translate("Redo")} aria-label={translate("Redo")} onClick={onRedo}><Redo2 /></Button>
+      </>}
       {locked ? (
         <Tooltip>
           <TooltipTrigger

@@ -17,33 +17,87 @@ const nothingSaved = "This browser could not save the changes."
 
 // Every visible canvas contributes to the same project save indicator.
 const saving = new Map<string,Set<BrowserDocumentProvider>>()
+// Keep the latest full snapshot through a failed write, even if the user
+// leaves this canvas. Older completions must never clear a newer draft.
+type Draft = { projectId: string; bytes: Uint8Array; failed: boolean }
+const drafts = new Map<string, Draft>()
+export const unsavedMessage = "Some changes are unsaved. Retry saving before exporting."
+
+function projectStatus(projectId: string): SaveStatus {
+  let status: SaveStatus = "saved"
+  for (const draft of drafts.values()) {
+    if (draft.projectId !== projectId) continue
+    if (draft.failed) return "error"
+    status = "saving"
+  }
+  return status
+}
+
+export function forgetDeletedDrafts(projectId: string) {
+  for (const [id, draft] of drafts) if (draft.projectId === projectId) drafts.delete(id)
+  toast.dismiss("save:" + projectId)
+}
+
+export async function savedProject(projectId: string) {
+  // A read on the same stores waits for earlier write transactions.
+  const latest = await get<BrowserProject>("projects", projectId)
+  if (!latest || latest.trashed) throw Error("This project is no longer available.")
+  if (projectStatus(projectId) !== "saved" || [...(saving.get(projectId) ?? [])].some(p => p.saveStatus === "error"))
+    throw Error(unsavedMessage)
+  return latest
+}
+
+function notifyProject(projectId: string) {
+  for (const peer of saving.get(projectId) ?? []) peer.notify()
+}
+
+async function persist(id: string, draft: Draft, channel?: BroadcastChannel | null) {
+  const { projectId } = draft
+  drafts.set(id, draft)
+  notifyProject(projectId)
+  try {
+    await saveState(id, draft.bytes, projectId)
+  } catch {
+    if (drafts.get(id) !== draft) return
+    draft.failed = true
+    notifyProject(projectId)
+    toast.error(translateBrowser("Save failed. Free up space and retry before closing this tab."), {
+      id: "save:" + projectId, duration: Infinity,
+      action: { label: translateBrowser("Retry saving"), onClick: () => {
+        for (const [key, item] of drafts) {
+          if (item.projectId === projectId && item.failed) void persist(key, { ...item, failed: false })
+        }
+      } },
+    })
+    return
+  }
+  if (drafts.get(id) === draft) drafts.delete(id)
+  if (projectStatus(projectId) === "saved") toast.dismiss("save:" + projectId)
+  notifyProject(projectId)
+  try { channel?.postMessage("saved") } catch { /* The view was closed during the write. */ }
+  window.dispatchEvent(new Event("zihuabu-stored"))
+}
+
 class BrowserDocumentProvider implements DocProvider {
   readonly doc = new Doc()
   readonly awareness = new Awareness(this.doc)
   readonly peers = []
   readonly viewers = 0
   get status() { return this.loaded ? "connected" as const : "connecting" as const }
-  private ownStatus: SaveStatus = "saved"
   private group: Set<BrowserDocumentProvider>
-  get saveStatus():SaveStatus {
-    let state:SaveStatus="saved"
-    for (const peer of this.group) {
-      if (peer.ownStatus==="error") return "error"
-      if (peer.ownStatus==="saving") state="saving"
-    }
-    return state
-  }
-  private set saveStatus(status:SaveStatus) {
-    this.ownStatus=status
-    for(const peer of this.group) if (peer!==this) peer.notify()
+  private loadFailed = false
+  private projectId: string
+  get saveStatus(): SaveStatus {
+    for (const peer of this.group) if (peer.loadFailed) return "error"
+    return projectStatus(this.projectId)
   }
   loaded = false
 
   private listeners = new Set<() => void>()
-  private pending = 0
   private closed = false
 
   constructor(id: string, projectId: string) {
+    this.projectId = projectId
     this.group = saving.get(projectId) ?? new Set()
     this.group.add(this)
     saving.set(projectId,this.group)
@@ -66,47 +120,45 @@ class BrowserDocumentProvider implements DocProvider {
       for(const peer of this.group) peer.notify()
       channel?.close()
       toast.dismiss(`different-tab:${id}`)
+      toast.dismiss("read:" + id)
     })
-    void get<Uint8Array>("states", id).then((state) => {
+    const load = () => void get<Uint8Array>("states", id).then((state) => {
       if (this.closed) return
+      this.loadFailed = false
       if (state) applyUpdate(this.doc, state)
-      this.doc.on("update", async (_update, origin) => {
-        if (origin === "browser-refresh") return
-        this.pending++
-        this.saveStatus = "saving"
-        this.notify()
-        // A successful retry encodes previous edits too, including one that
-        // could not be committed because the browser was low on space.
-        try {
-          await saveState(id, encodeStateAsUpdate(this.doc), projectId)
-          if (!this.closed) channel?.postMessage("saved")
-          window.dispatchEvent(new Event("zihuabu-stored"))
-          if (--this.pending === 0) this.saveStatus = "saved"
-        } catch {
-          this.pending--
-          this.saveStatus = "error"
-        }
-        this.notify()
+      const draft = drafts.get(id)
+      if (draft) applyUpdate(this.doc, draft.bytes)
+      this.doc.on("update", (_update, origin) => {
+        if (origin !== "browser-refresh")
+          void persist(id, { projectId, bytes: encodeStateAsUpdate(this.doc), failed: false }, channel)
       })
       this.loaded = true
-      this.notify()
-    }).catch(() => { this.saveStatus = "error"; this.notify() })
+      notifyProject(projectId)
+    }).catch(() => {
+      if (this.closed) return
+      this.loadFailed = true
+      notifyProject(projectId)
+      toast.error(translateBrowser("Could not load your document. Retry before editing."), {
+        id: "read:" + id, duration: Infinity,
+        action: { label: translateBrowser("Retry loading"), onClick: load },
+      })
+    })
+    load()
   }
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
   }
-  private notify() { for (const listener of this.listeners) listener() }
+  notify() { for (const listener of this.listeners) listener() }
   setUser() {}
   destroy() { this.closed = true; this.doc.destroy(); this.listeners.clear() }
 }
 
 if (typeof window !== "undefined") window.addEventListener("beforeunload",event=>{
-  for (const group of saving.values()) for (const peer of group) if(peer.saveStatus!=="saved") {
+  if (drafts.size) {
     event.preventDefault()
-    event.returnValue=true
-    return
+    event.returnValue = true
   }
 })
 

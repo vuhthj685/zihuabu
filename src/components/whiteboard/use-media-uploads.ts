@@ -55,13 +55,15 @@ export function useMediaUploads({
 
       const measured = await Promise.all(
         files.map(async (file) => {
-          const attachment = browserEdition && attachmentFormat(file.name)
+          const format = classifyMedia(file, translate)
+          // Unknown formats stay opaque downloads. Never render them as images.
+          const attachment = browserEdition && (attachmentFormat(file.name) ??
+            ("error" in classifyMedia({ type: file.type, size: 0 }) ? attachmentFormat("file.bin") : null))
           if (attachment) {
             if (file.size > ATTACHMENT_MAX_BYTES) return { file, error: translate("This attachment is larger than 10 MB.") }
             return { file: new File([file], file.name, { type: attachment.type }), format: { mediaType: "image" as const, extension: attachment.extension },
               natural: { width: 200, height: 68 }, preview: null, attachment: true }
           }
-          const format = classifyMedia(file, translate)
           if ("error" in format) return { file, error: format.error }
           const objectUrl = URL.createObjectURL(file)
           if (format.mediaType === "video") {

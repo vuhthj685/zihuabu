@@ -142,14 +142,6 @@ export function ObjectDocument({
       {!docId ? (
         editable ? (
           <div className="flex flex-col gap-2 px-4">
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => create("text")}
-              className="min-h-24 cursor-text rounded-lg border border-dashed border-input p-3 text-left text-sm text-graphite outline-none transition-colors hover:border-cobalt hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {pending ? translate("Creating…") : translate("Write a description…")}
-            </button>
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" disabled={pending} onClick={() => create("whiteboard")}>
                 <Workflow />
@@ -162,6 +154,14 @@ export function ObjectDocument({
                 </Button>
               )}
             </div>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => create("text")}
+              className="min-h-24 cursor-text rounded-lg border border-dashed border-input p-3 text-left text-sm text-graphite outline-none transition-colors hover:border-cobalt hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {pending ? translate("Creating…") : translate("Write a description…")}
+            </button>
           </div>
         ) : (
           <p className="px-4 text-sm text-muted-foreground">{translate("No document.")}</p>

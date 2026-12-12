@@ -9,3 +9,20 @@
 .react-flow[data-motion="full"] .react-flow__node:not(.dragging),
 .react-flow[data-motion="full"] .react-flow__edge { transition: opacity 150ms ease; }
 .react-flow[data-motion="none"] .react-flow__handle { transition: none; }
+
+/* The inspector can make the drawing surface narrower than a phone. */
+@container (max-width: 440px) {
+  .canvas-tools .pen-options {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 6px);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 6px;
+    background: var(--sheet);
+  }
+  .canvas-tools .pen-options select { min-height: 28px; }
+}
+@container (max-width: 320px) {
+  .canvas-tools { max-width: calc(100% - 78px); }
+}

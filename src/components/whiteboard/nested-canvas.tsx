@@ -84,6 +84,7 @@ export function useNestedCanvas(
   const [selection, setSelection] = useState(new Set<string>())
   const [sizes, setSizes] = useState(new Map<string, { width: number; height: number }>())
   const measureQueue = useRef(new Map<string, { width: number; height: number }>())
+  const outerMeasures = useRef(new Map<string, NodeChange<FlowNode>>())
   const measureFrame = useRef(0)
   useEffect(() => () => cancelAnimationFrame(measureFrame.current), [])
   const [draft, setDraft] = useState(new Map<string, { x: number; y: number }>())
@@ -202,7 +203,6 @@ export function useNestedCanvas(
       }
       let ready = provider.loaded
       const unsubscribe = provider.subscribe(() => {
-        if (provider.saveStatus === "error") toast.error(translate("This browser could not save the changes."))
         if (!ready && provider.loaded) {
           ready = true
           refresh()
@@ -356,6 +356,9 @@ export function useNestedCanvas(
       return {
         ...node,
         position: { x: n.x, y: n.y },
+        // Projected nodes are rebuilt together. Seed fixed sizes so a sibling
+        // measuring itself cannot clear already measured connection handles.
+        ...(node.width && node.height ? { measured: { width: node.width, height: node.height } } : {}),
         selected: original?.selected ?? false,
         ...(childLayer ? { style: { ...node.style, opacity: childLayer.opacity } } : {}),
         data: { ...node.data, wb: actual, nested: frame },
@@ -504,6 +507,10 @@ export function useNestedCanvas(
       }
       // A ResizeObserver may deliver measurements while a selection opens
       // the inspector. Never synchronously reflow the graph from that callback.
+      if (scene && !owner && change.type === "dimensions" && change.resizing === undefined && change.dimensions) {
+        outerMeasures.current.set(id, change)
+        continue
+      }
       if (owner && change.type === "dimensions" && change.resizing === undefined && change.dimensions) {
         const { width, height } = change.dimensions
         const known = sizes.get(id)
@@ -527,12 +534,17 @@ export function useNestedCanvas(
       if (!owner) outer.push(change)
       else if (change.type === "dimensions" && change.resizing !== undefined && change.dimensions) patchNode(id, change.dimensions)
     }
-    if (measureQueue.current.size && !measureFrame.current) {
+    if ((measureQueue.current.size || outerMeasures.current.size) && !measureFrame.current) {
       measureFrame.current = requestAnimationFrame(() => {
         measureFrame.current = 0
         const entries = measureQueue.current
         measureQueue.current = new Map()
-        setSizes((prev) => new Map([...prev, ...entries]))
+        if (entries.size) setSizes((prev) => new Map([...prev, ...entries]))
+        if (outerMeasures.current.size) {
+          const changes = Array.from(outerMeasures.current.values())
+          outerMeasures.current.clear()
+          wb.onNodesChange(changes)
+        }
       })
     }
     if (pending.size)

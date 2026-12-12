@@ -14,7 +14,7 @@ import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
 import { mediaHref, mediaPath, parseMediaPath, storedFileFormat } from "@/lib/whiteboard/media"
 
 import { addProject, get, orgId, readFile, type BrowserProject } from "./database"
-import { visibleDocuments } from "./workspace"
+import { savedProject, visibleDocuments } from "./workspace"
 
 function textForExport(doc: Doc, title: string, origin: string) {
   const media = new Map<string, ExportedMedia>()
@@ -40,6 +40,7 @@ function textForExport(doc: Doc, title: string, origin: string) {
 }
 
 export async function projectZip(project: BrowserProject, locale: Locale) {
+  project = await savedProject(project.id)
   // Local previews have an opaque origin. Keep file-system paths out of archives.
   const offline=location.protocol==="file:"
   const origin = offline ? "https://zihuabu.invalid" : location.origin

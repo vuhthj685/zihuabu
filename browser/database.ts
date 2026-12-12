@@ -153,8 +153,15 @@ export async function addBranch(projectId: string, parentId: string, rows: Brows
 
 export async function deleteProject(project: BrowserProject) {
   const transaction = (await open()).transaction([...stores], "readwrite")
-  transaction.objectStore("projects").delete(project.id)
-  for (const document of project.documents) transaction.objectStore("states").delete(document.id)
+  const projects = transaction.objectStore("projects")
+  const read = projects.get(project.id)
+  read.onsuccess = () => {
+    // A stale trash list must never delete a project restored in a second tab.
+    const current = read.result as BrowserProject | undefined
+    if (!current?.trashed) { transaction.abort(); return }
+    projects.delete(current.id)
+    for (const document of current.documents) transaction.objectStore("states").delete(document.id)
+  }
   const files = transaction.objectStore("files")
   const prefix = `${orgId}/${project.id}/`
   const cursor = files.openKeyCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`))

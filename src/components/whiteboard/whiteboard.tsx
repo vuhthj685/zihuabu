@@ -19,7 +19,7 @@ import {
   useReactFlow,
   useStoreApi,
 } from "@xyflow/react"
-import { CircleDot, Copy, Map as MapIcon, Eraser, Layers3, Lasso, LayoutGrid, Pencil, Trash2 } from "lucide-react"
+import { Plus, CircleDot, Copy, Map as MapIcon, Eraser, Layers3, Lasso, LayoutGrid, Pencil, Trash2 } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useTheme } from "next-themes"
 import { layouts, placeDiagram, traceLinks, type Layout } from "@/lib/whiteboard/diagram-layout"
@@ -259,12 +259,16 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const ids = new Set(visible.nodes.map(({ id }) => id))
     const layers=new Map(wb.layers.map((l,i)=>[l.id,{...l,index:i+1}]))
     return wb.nodes.filter(n => ids.has(n.id)).map(n=>{
+      // Keep handle bounds through edits that arrive before the first resize
+      // notification, e.g. quickly typing and tabbing through several shapes.
+      if (browser && !n.measured && n.width && n.height)
+        n = { ...n, measured: { width: n.width, height: n.height } }
       const layer=layers.get(n.data.wb.layer??"")
       if (!layer) return coarse && !n.selected ? {...n,draggable:false} : n
       return {...n,zIndex:(n.zIndex??0)+layer.index,style:{...n.style,opacity:layer.opacity},
         ...(layer.locked?{selected:false,draggable:false,selectable:false,connectable:false}:coarse&&!n.selected?{draggable:false}:{})}
     })
-  }, [coarse, wb.nodes, wb.layers, visible.nodes])
+  }, [browser, coarse, wb.nodes, wb.layers, visible.nodes])
 
   const nested = useNestedCanvas(context.whiteboardId, nodes, wb, provider.doc, canEdit, !browser || preferences.showPorts)
 
@@ -350,6 +354,20 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const layoutRequested = useRef(false)
   const frameKey = [...(nested.scene?.frames.keys() ?? [])].join("|")
   const updateHandles=useUpdateNodeInternals()
+  useEffect(() => {
+    if (!browser || !edges.length) return
+    const frame = requestAnimationFrame(() => {
+      const missing = new Set<string>()
+      for (const edge of flow.getEdges()) {
+        for (const id of [edge.source, edge.target]) {
+          const node = flow.getInternalNode(id)
+          if (node && !node.internals.handleBounds && /^[a-z0-9_:%./-]+$/i.test(id)) missing.add(id)
+        }
+      }
+      if (missing.size) updateHandles([...missing])
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [browser, edges.length, flow, updateHandles])
   // Firefox can receive the old handle bounds when a plain node is
   // replaced by a frame. Remeasure the actual endpoints in one batch.
   useEffect(()=>{
@@ -426,9 +444,48 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   }, [selectedNodes, selectedEdges])
   const selectedId = selection ? ("node" in selection ? selection.node.id : selection.edge.id) : null
 
+  // Opening the inspector reduces the usable canvas. Keep the selected
+  // shape visible without changing its coordinates or zoom.
+  const inspecting = selectedId !== dismissed && !naming && selectedNodes.length === 1 ? selectedId : null
+  const adjusting = useRef(false)
+  const lastDrop = useRef(-Infinity)
+  useEffect(() => {
+    const id = naming ?? inspecting
+    if (!browser || !id) return
+    const reposition = () => {
+      const canvas = wrapper.current
+      const node = flow.getInternalNode(id)
+      if (!canvas || !node || node.dragging || adjusting.current || node.data.nested) return
+      const view = canvas.getBoundingClientRect()
+      const sheet = root.current?.querySelector("[data-object-settings]")?.getBoundingClientRect()
+      const bottom = sheet && sheet.left < view.right - 1 ? sheet.top : view.bottom
+      const { x, y } = flow.flowToScreenPosition(node.internals.positionAbsolute)
+      const viewport = flow.getViewport()
+      const shift = (start: number, size: number, min: number, max: number) =>
+        size > max - min ? (min + max - size) / 2 - start : Math.max(min - start, Math.min(0, max - start - size))
+      const dx = shift(x, (node.measured.width ?? 160) * viewport.zoom, view.left + 18, view.right - 18)
+      const dy = shift(y, (node.measured.height ?? 64) * viewport.zoom, view.top + 60, bottom - (bottom < view.bottom ? 12 : 68))
+      if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+        void flow.setViewport({ ...viewport, x: viewport.x + dx, y: viewport.y + dy }, { duration: duration(160) })
+      }
+    }
+    // A second click may be a double-click to rename or open the shape.
+    const timer = window.setTimeout(reposition, naming ? 40 : 310)
+    const cancel = () => clearTimeout(timer)
+    window.addEventListener("pointerdown", cancel, { once: true })
+    window.addEventListener("wheel", cancel, { once: true })
+    return () => {
+      cancel()
+      window.removeEventListener("pointerdown", cancel)
+      window.removeEventListener("wheel", cancel)
+    }
+  }, [browser, naming, inspecting, flow, duration, panel.width])
+
   // How many times something was selected here while nothing was, in this
   // browser, for the hint bar (below).
-  const [selections, setSelections] = useState(() => Number(localStorage.getItem(SELECTIONS_KEY)) || 0)
+  const [selections, setSelections] = useState(() => {
+    try { return Number(localStorage.getItem(SELECTIONS_KEY)) || 0 } catch { return 0 }
+  })
   const hadSelection = useRef(false)
   const hintsWanted = selections <= HINTED_SELECTIONS
 
@@ -441,7 +498,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       const has = nodes.length + edges.length > 0
       if (has && !hadSelection.current)
         setSelections((count) => {
-          localStorage.setItem(SELECTIONS_KEY, String(count + 1))
+          try { localStorage.setItem(SELECTIONS_KEY, String(count + 1)) } catch { /* optional */ }
           return count + 1
         })
       hadSelection.current = has
@@ -487,9 +544,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       setNaming(null)
       const fresh = drawn.current === nodeId
       drawn.current = null
-      if (end === "cancel" && fresh && !wb.nodes.find((node) => node.id === nodeId)?.data.wb.title)
-        wb.removeObjects([nodeId])
-      else if (end === "right" || end === "below") drawNext(end, nodeId)
+      if (end === "cancel" && fresh) {
+        if (nested.child(nodeId)) nested.remove([nodeId])
+        else wb.removeObjects([nodeId])
+      } else if (end === "right" || end === "below") drawNext(end, nodeId)
     }
   })
   const finishNaming = useCallback((nodeId: string, end: NameEnd) => endNaming.current(nodeId, end), [])
@@ -1054,6 +1112,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       })
       selectOnly([])
       nested.select(id)
+      drawn.current = id
       setNaming(id)
       return
     }
@@ -1065,7 +1124,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     drawn.current = id
     selectOnly([id])
     setNaming(id)
-    bringIntoView(id, at, size)
+    if (!browser) bringIntoView(id, at, size)
   }
 
   // A pasted link becomes a card (lib/links): drawn at once with the link's
@@ -1423,7 +1482,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // The keys are taught while they are new: on an empty whiteboard, and for
   // the first few selections made in this browser. After that, ? and the •••
   // menu have them all.
-  const showHints = (canEdit && wb.nodes.length === 0) || (selectedNodes.length + selectedEdges.length > 0 && hintsWanted)
+  const showHints = (!browser && canEdit && wb.nodes.length === 0) || (selectedNodes.length + selectedEdges.length > 0 && hintsWanted)
 
   return (
     <WhiteboardActionsContext value={actions}>
@@ -1495,7 +1554,20 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           }}
           data-motion={browser ? motion : undefined}
           ariaLabelConfig={ariaLabelConfig}
-          onPointerDownCapture={()=>{animating.current.forEach(a=>a.cancel());animating.current=[]}}
+          onPointerDownCapture={(event) => {
+            animating.current.forEach(a => a.cancel())
+            animating.current = []
+            // The drag library suppresses click for the rest of the drop
+            // task. A fresh press on a wire still means select that wire.
+            if (!browser || performance.now() - lastDrop.current > 80 || event.button !== 0 ||
+              event.pointerType !== "mouse" || event.shiftKey || event.ctrlKey || event.metaKey ||
+              !(event.target instanceof Element) || !event.target.matches(".react-flow__edge-interaction")) return
+            const id = event.target.closest(".react-flow__edge")?.getAttribute("data-id")
+            if (id && flow.getEdge(id)?.selectable !== false && !store.getState().multiSelectionActive) {
+              store.setState({ nodesSelectionActive: false })
+              store.getState().addSelectedEdges([id])
+            }
+          }}
           onNodeMouseEnter={(_,n)=>{if (browser) setHover(n.id)}}
           onNodeMouseLeave={()=>setHover(null)}
           onlyRenderVisibleElements={browser && nested.nodes.length>1500 && nested.nodes.every(n=>!!n.height)}
@@ -1535,7 +1607,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               y: Math.max(68, Math.min(bounds.height - 68, event.clientY - bounds.y)) })
           }}
           isValidConnection={({ source, target }) => connectionBelongsOnCanvas(source, target) && nested.child(source)?.board === nested.child(target)?.board}
-          onNodeDragStop={onNodeDragStop}
+          onNodeDragStart={() => { adjusting.current = true }}
+          onNodeDragStop={(event, node, dragged) => {
+            lastDrop.current = performance.now()
+            adjusting.current = false
+            onNodeDragStop(event, node, dragged)
+          }}
+          onNodeClick={(_, node) => { if (node.id === dismissed) setDismissed(null) }}
           snapToGrid={snapEnabled}
           snapGrid={[GRID, GRID]}
           onNodeDoubleClick={(_, node) => {
@@ -1623,10 +1701,10 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             </Panel>
           )}
           {canEdit && documents.readWhiteboard && (
-            <Panel position="bottom-right" className="!z-20">
-              <div className="flex justify-end gap-1 rounded-lg border border-rule bg-sheet p-1 shadow-sm">
+            <Panel position="bottom-right" className="canvas-tools !z-20">
+              <div className="flex flex-wrap justify-end gap-1 rounded-lg border border-rule bg-sheet p-1 shadow-sm">
                 <Button size="sm" variant="ghost" aria-expanded={toolsOpen} onClick={()=>{setToolsOpen(!toolsOpen);setLayersOpen(false)}}>{translate("Layout")}</Button>
-                {toolsOpen && <section className="absolute bottom-11 right-0 w-72 max-w-[90vw] rounded-lg border border-rule bg-sheet p-3 text-sm shadow-md">
+                {toolsOpen && <section className="absolute bottom-11 right-0 max-h-[min(60dvh,28rem)] w-72 max-w-[90vw] overflow-y-auto rounded-lg border border-rule bg-sheet p-3 text-sm shadow-md">
                   <p className="mb-2 font-medium">{translate(selectedNodes.length>1?"Arrange selection":"Arrange current canvas")}</p>
                   <div className="grid grid-cols-3 gap-1">{layouts.map(k=><Button key={k} variant="outline" size="sm" onClick={()=>applyLayout(k)}>{translate(k)}</Button>)}</div>
                   <label className="my-3 flex justify-between">{translate("Trace connections")}
@@ -1654,14 +1732,14 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                     aria-label={translate(mode === "pen" ? "Pen" : mode === "eraser" ? "Eraser" : "Lasso")}
                     aria-pressed={drawing === mode} onClick={() => { setShapeToDraw(null); setDrawing(drawing === mode ? null : mode) }}><Icon /></Button>
                 })}
-                {drawing === "pen" && <>
+                {drawing === "pen" && <div className="pen-options flex items-center gap-1">
                   <select aria-label={translate("Pen color")} value={brushColor} onChange={(event) => setBrushColor(event.target.value as ColorKey)} className="rounded bg-sheet text-xs">
                     {Object.entries(COLORS).map(([color, item]) => <option key={color} value={color}>{translate(item.label)}</option>)}
                   </select>
                   <select aria-label={translate("Pen width")} value={brushWidth} onChange={(event) => setBrushWidth(Number(event.target.value))} className="rounded bg-sheet text-xs">
                     <option value={2}>{translate("Thin")}</option><option value={3}>{translate("Medium")}</option><option value={6}>{translate("Thick")}</option>
                   </select>
-                </>}
+                </div>}
               </div>
               {layersOpen && <div className="absolute right-0 bottom-10"><LayerPanel layers={wb.layers} active={wb.layer} onActive={wb.setActiveLayer}
                 onUpdate={wb.updateLayers} onRemove={wb.removeLayer} hasSelection={selectedNodes.length + selectedEdges.length > 0}
@@ -1672,7 +1750,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             ref={filePicker}
             type="file"
             multiple
-            accept={browser ? `${MEDIA_ACCEPT},.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.zip` : MEDIA_ACCEPT}
+            accept={browser ? undefined : MEDIA_ACCEPT}
             // The + menu is the control; this only opens the dialog.
             hidden
             onChange={(event) => {
@@ -1683,7 +1761,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             }}
           />
 
-          {wb.nodes.length === 0 && (
+          {browser && canEdit && wb.nodes.length === 0 && !drawing && !shapeToDraw ? (
+            <Panel position="top-center" className="!top-1/2 !m-0 w-[min(92%,24rem)] !-translate-y-1/2 text-center">
+              <Button onClick={drawFirst}><Plus />{translate("Add first node")}</Button>
+              <p className="mt-3 text-sm text-graphite">{translate("Name the node, then choose Add connected node to continue.")}</p>
+              {documents.can.media && <Button variant="link" size="sm" onClick={() => addition("media")}>{translate("Insert a picture or file")}</Button>}
+            </Panel>
+          ) : wb.nodes.length === 0 && !drawing && !shapeToDraw && (
             <Panel position="top-center" className="!top-1/2 !-translate-y-1/2">
               <div className="flex max-w-sm flex-col items-center gap-2 text-center">
                 <p className="font-heading text-xl font-semibold">{translate("Nothing here yet")}</p>
@@ -1696,7 +1780,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             </Panel>
           )}
           {(showHints || (canEdit && selectedNodes.length > 1)) && (
-            <Panel position="bottom-center" className="flex flex-col items-center gap-2">
+            <Panel position="bottom-center" className={browser ? "flex flex-col items-center gap-2 !bottom-12 @min-[1180px]:!bottom-0" : "flex flex-col items-center gap-2"}>
               {canEdit && selectedNodes.length > 1 && (
                 <div
                   role="toolbar"
@@ -1788,6 +1872,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               nested.patchEdge(id, change)
             }}
             // The same as the Delete key, for a touch screen that has none.
+            onNext={browser && canEdit && selectedNodes[0]?.data.wb.kind === "plain" && !selectedNodes[0].data.nested && !selectedNodes[0].data.port
+              ? () => drawNext("right", selectedNodes[0].id) : undefined}
             onDelete={canEdit ? removeSelection : undefined}
             onClose={() => setDismissed(selectedId)}
           />

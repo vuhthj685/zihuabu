@@ -152,7 +152,7 @@ async function writeChanges(patches: Patch[], preceding?: Reversal[]) {
         }
       })
       if (dirty) {
-        await saveState(id, encodeStateAsUpdate(doc))
+        await saveState(id, encodeStateAsUpdate(doc), batch[0].hit.project)
         window.dispatchEvent(new CustomEvent("zihuabu-document-edit", { detail: id }))
       }
     } finally { doc.destroy() }

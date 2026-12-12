@@ -3,7 +3,7 @@
 import { ChevronDown } from "lucide-react"
 import { useTranslations } from "@/lib/i18n/client"
 import { Handle, NodeResizer, Position, useStore, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
-import { Code, ExternalLink, FileText, Globe, ImageIcon, ImageOff, Play, Video, Workflow } from "lucide-react"
+import { Code, Download, ExternalLink, FileText, Globe, ImageIcon, ImageOff, Play, Video, Workflow } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
 import { youtubeId } from "@/lib/links/page"
@@ -593,7 +593,7 @@ function Media({ wb }: { wb: WbNode }) {
       <FileText aria-hidden className="size-6 shrink-0 text-cobalt" />
       <span className="min-w-0 flex-1 truncate text-xs" title={name}>{name}</span>
       <a href={url} download={name} className="nodrag rounded p-1 hover:bg-accent" aria-label={translate("Download {0}", name)}
-        onClick={(event) => event.stopPropagation()}><ExternalLink aria-hidden className="size-4" /></a>
+        onClick={(event) => event.stopPropagation()}><Download aria-hidden className="size-4" /></a>
     </div>
   }
 

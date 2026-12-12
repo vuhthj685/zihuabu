@@ -1,7 +1,7 @@
 "use client"
 
 import { useTranslations } from "@/lib/i18n/client"
-import { Code, ExternalLink, Paintbrush, Trash2, X } from "lucide-react"
+import { ArrowRight, Code, ExternalLink, Paintbrush, Trash2, X } from "lucide-react"
 import { useState } from "react"
 
 import type { EditorUser } from "@/components/editor/text-editor"
@@ -52,6 +52,7 @@ export function Inspector({
   onNodeChange,
   onEdgeChange,
   onDelete,
+  onNext,
   onClose,
 }: {
   selection: { node: WbNode } | { edge: WbEdge }
@@ -66,6 +67,7 @@ export function Inspector({
   onEdgeChange: (id: string, patch: Partial<Omit<WbEdge, "id">>) => void
   // Deletes the object, as the Delete key does. Absent when it cannot be.
   onDelete?: () => void
+  onNext?: () => void
   onClose: () => void
 }) {
   const translate = useTranslations()
@@ -78,6 +80,7 @@ export function Inspector({
 
   return (
     <aside
+      data-object-settings=""
       aria-label={translate("Object settings")}
       className={cn(
         "z-20 flex flex-col overflow-y-auto border-rule bg-sheet",
@@ -152,6 +155,9 @@ export function Inspector({
         )}
       </fieldset>
 
+      {onNext && <div className="flex border-t border-rule px-4 py-2">
+        <Button variant="outline" size="sm" onClick={onNext}><ArrowRight />{translate("Add connected node")}</Button>
+      </div>}
       {browserEdition && isNode && <NodeAttachments key={selection.node.id} node={selection.node} editable={editable} context={context} patch={onNode}/>}
       {isNode ? (
         <ObjectDocument
@@ -681,6 +687,7 @@ function CodeField({
               }}
               onBlur={commit}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return
                 if (event.key === "Enter") {
                   event.preventDefault()
                   commit()
@@ -881,15 +888,16 @@ function NodeAttachments({
   return (
     <section className="grid gap-2 border-t border-rule p-4 text-sm">
       {node.kind === "plain" && (
-        <Field label={t("Speaker notes")} htmlFor="node-notes">
+        <details open={!!node.description} className="text-graphite">
+          <summary className="cursor-pointer text-xs">{t("Speaker notes")}</summary>
           <Textarea
-            id="node-notes"
+            id="node-notes" aria-label={t("Speaker notes")}
             readOnly={!editable}
             rows={2}
             value={node.description}
             onChange={(e) => patch({ description: e.target.value })}
           />
-        </Field>
+        </details>
       )}
       <div className="flex justify-between">
         <strong>
@@ -911,6 +919,7 @@ function NodeAttachments({
           </label>
         )}
       </div>
+      {editable && <p className="text-xs text-graphite">{t("Any file type, up to 10 MB per file and 100 files per node.")}</p>}
       {list.map((file, index) => (
         <div key={file.path} className="flex items-center gap-1">
           <AttachmentDownload file={file} />
@@ -919,7 +928,7 @@ function NodeAttachments({
               variant="ghost"
               size="icon-sm"
               disabled={busy}
-              aria-label={t("Remove attachment")}
+              aria-label={t("Remove attachment")} title={t("Remove {0}",file.name)}
               onClick={() => patch({ attachments: list.filter((_, i) => i !== index) })}
             >
               <X />
@@ -935,7 +944,7 @@ function AttachmentDownload({ file }: { file: { name: string; path: string } }) 
   const t = useTranslations()
   const { url, failed } = useMediaUrl(file.path)
   return (
-    <a className="min-w-0 flex-1 truncate text-cobalt underline" download={file.name} href={url ?? undefined}>
+    <a className="min-w-0 flex-1 truncate text-cobalt underline" title={t("Download {0}",file.name)} download={file.name} href={url ?? undefined}>
       {file.name}
       {failed ? " · " + t("File unavailable") : ""}
     </a>
