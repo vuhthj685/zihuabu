@@ -10,8 +10,8 @@ import { youtubeId } from "@/lib/links/page"
 import { codeLinkOf, codeLinkText } from "@/lib/whiteboard/code-link"
 import { iconLabel, iconNode } from "@/lib/whiteboard/icons"
 import { paperInk } from "@/lib/whiteboard/colors"
-import { Sticky } from "./sticky"
-import { maxNote } from "@/lib/whiteboard/sticky"
+import { Sticky,NoteResizer } from "./sticky"
+
 import { MAX_NODE_SIDE, MIN_NODE_SIZE } from "@/lib/whiteboard/limits"
 import { attachmentFormat } from "@/lib/whiteboard/media"
 import { useMediaUrl } from "@/lib/whiteboard/media-urls"
@@ -211,7 +211,7 @@ function Corner({ wb, at }: { wb: WbNode; at: Point }) {
 // in a box just drawn with Tab. Each keystroke is saved as it is typed, so
 // others see it. Enter keeps it, Tab and Shift+Tab keep it and draw the next
 // box, Escape puts back the name it had, and clicking away keeps it.
-function NameField({ id, title, className, note=false }: { id: string; title: string; className?: string; note?:boolean }) {
+function NameField({ id, title, className }: { id: string; title: string; className?: string }) {
   const translate = useTranslations()
 
   const { rename, finishNaming, caret } = useWhiteboardActions()
@@ -237,10 +237,10 @@ function NameField({ id, title, className, note=false }: { id: string; title: st
     <textarea
       ref={field}
       aria-label={translate("Name")}
-      placeholder={translate(note?"Write a note":"Name")}
+      placeholder={translate("Name")}
       rows={1}
       value={value}
-      maxLength={note?maxNote:200}
+      maxLength={200}
       className={cn(
         "nodrag nopan nowheel pointer-events-auto field-sizing-content w-full max-h-full max-w-full cursor-text resize-none bg-transparent text-center outline-none placeholder:text-graphite",
         className
@@ -252,12 +252,12 @@ function NameField({ id, title, className, note=false }: { id: string; title: st
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return
-        if (event.key === "Enter" && (note ? !event.ctrlKey && !event.metaKey : event.shiftKey)) {
+        if (event.key === "Enter" && event.shiftKey) {
           event.stopPropagation()
           return
         }
         const how: NameEnd | null =
-          event.key === "Enter" || (note && event.key==="Tab") ? "keep" : event.key === "Tab" ? (event.shiftKey ? "below" : "right") : event.key === "Escape" ? "cancel" : null
+          event.key === "Enter" ? "keep" : event.key === "Tab" ? (event.shiftKey ? "below" : "right") : event.key === "Escape" ? "cancel" : null
         if (!how) return
         event.preventDefault()
         event.stopPropagation()
@@ -328,7 +328,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
         field.setSelectionRange(offset,offset)
       }}
     >
-      {wb.note?<Sticky node={wb} id={id} {...size} editor={naming===id?<NameField id={id} title={wb.title} note className="note-editor"/>:null}/>:<>
+      {wb.note?<Sticky node={wb} id={id} {...size} editing={naming===id}/>:<>
       {/* The shape is drawn, not styled, so that every outline is a crisp
           one pixel line at any size. Only the painted shape takes the
           pointer: the empty corners of a diamond's box belong to the canvas. */}
@@ -399,7 +399,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
         )}
       </div>}
       </>}
-      {!isPin && <Resizer selected={selected} kind="plain" keepAspectRatio={!!wb.note} />}
+      {wb.note?selected&&!wb.note.locked&&!wb.note.collapsed&&naming!==id&&<NoteResizer node={wb} id={id}/>:!isPin && <Resizer selected={selected} kind="plain" />}
       {wb.topic&&addTopic&&(selected||wb.folded)&&<button className="nodrag nopan pointer-events-auto absolute top-1/2 -right-7 z-10 grid size-5 -translate-y-1/2 place-items-center rounded-full border border-cobalt bg-sheet text-cobalt" aria-label={translate(wb.folded?"Toggle branch":"Add subtopic")} onClick={event=>{event.stopPropagation();if(wb.folded)window.dispatchEvent(new CustomEvent("expand-topic",{detail:id}));else addTopic(id)}}>{wb.folded?"…":"+"}</button>}
       {!!wb.tags?.length&&<div className="nodrag nopan pointer-events-auto absolute -bottom-3 left-1 flex max-w-full gap-1 overflow-auto">{wb.tags.map(tag=><button key={tag} className="rounded-full bg-cobalt px-2 py-0.5 text-[10px] whitespace-nowrap text-white" title={translate("Click to search, right-click to remove")} onClick={()=>findTag?.(tag)} onContextMenu={e=>{e.preventDefault();e.stopPropagation();patchNode?.(id,{tags:wb.tags?.filter(v=>v!==tag)})}}>{tag}</button>)}</div>}
       {!!wb.attachments?.length && <span className="absolute right-1 bottom-0.5 rounded bg-sheet px-1 text-[10px] text-cobalt" aria-label={translate("Attachments")}>↗ {wb.attachments.length}</span>}

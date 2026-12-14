@@ -2,7 +2,8 @@ import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText, type XmlFra
 
 import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
 import { readLayers } from "@/lib/whiteboard/layers"
-import { canvasOptions, edgesMap, nodesMap } from "@/lib/whiteboard/schema"
+import {replaceNoteText} from "@/lib/whiteboard/note-doc"
+import { canvasOptions, edgesMap, nodesMap, readNode } from "@/lib/whiteboard/schema"
 
 import { get, listProjects, saveState, updateProject, type BrowserDocument } from "./database"
 import { visibleDocuments } from "./workspace"
@@ -148,6 +149,12 @@ async function writeChanges(patches: Patch[], preceding?: Reversal[]) {
             const object = hit.field === "label" ? edgesMap(doc).get(hit.object) : nodesMap(doc).get(hit.object)
             const operation = object && change(object.get(hit.field))
             if (!operation) continue
+            if(hit.field==="title"&&object.get("note")){
+              const note=readNode(hit.object,object)
+              const result=note.note&&!note.note.locked&&replaceNoteText(note,operation.edits)
+              if(!result||result.title!==operation.next){changes.pop();continue}
+              object.set("richText",result.richText)
+            }
             object.set(hit.field, operation.next)
             dirty = true
           }

@@ -7,6 +7,7 @@ import type { ProjectSource } from "@/lib/github/source"
 
 import { codeLinkOf, parseCodeUrl } from "./code-link"
 import { COLORS, paperInk } from "./colors"
+import { noteSvg } from "./note-svg"
 import { paperArt, noteLayout } from "./sticky"
 import { iconNode } from "./icons"
 import { MAX_NODE_SIDE } from "./limits"
@@ -148,7 +149,7 @@ function mix(color: string, percent: number, base: string) {
 // There is no font to measure with, so a character's width is estimated
 // from its class, in ems. The estimates lean wide: text that wraps a little
 // early looks fine, and text that runs out of its box does not.
-function charWidth(char: string, mono: boolean) {
+export function charWidth(char: string, mono: boolean) {
   if (mono) return 0.62
   if (/[\u2E80-\uFFFF]/.test(char) || char.length > 1) return 1.05
   if (/[ijl.,:;'|!]/.test(char)) return 0.28
@@ -971,6 +972,7 @@ export function renderWhiteboardSvg({
     if (revealed && !revealed.has(node.id) && node.kind !== "group") return ""
     const ink = node.ink
     const drawing = ink ? `<polyline points="${ink.join(" ")}" transform="translate(${n(box.x)} ${n(box.y)})" fill="none" stroke="${node.strokeHex ?? (node.color === "default" ? palette.ink : COLORS[node.color].stroke)}" stroke-width="${n(node.penWidth ?? 3)}" stroke-linecap="round" stroke-linejoin="round"/>`
+      : node.note&&(node.note.modern||node.richText||node.note.collapsed)?`<g transform="translate(${n(box.x)} ${n(box.y)})">${noteSvg(node,box.width,box.height,mediaUrls,escapeXml,charWidth)}</g>`
       : node.kind === "media" ? mediaNode(placed, palette, mediaUrls) : draw[node.kind](placed, palette)
     const changed = node.rotation ? `<g transform="rotate(${n(node.rotation)} ${n(box.x + box.width / 2)} ${n(box.y + box.height / 2)})">${drawing}</g>` : drawing
     return highlight && node.id !== highlight ? `<g opacity=".24">${changed}</g>` : changed

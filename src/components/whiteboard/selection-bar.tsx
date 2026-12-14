@@ -100,7 +100,7 @@ function place(bar: HTMLElement, id?: string, edge?: FlowEdge) {
     preferredRoom >= 111 && (sideSpace < mw || preferredRoom >= 165) ? preferredRoom : Math.max(pos.y, height - pos.y - h) - 18
   const noteMenu = popup.dataset.selectionPopup === "note"
   const beside = sideSpace >= mw && (noteMenu || popup.dataset.selectionPopup === "color" || popup.dataset.selectionPopup === "ink")
-  popup.style.maxHeight = Math.min(noteMenu ? 390 : 320, Math.max(72, beside ? height - 22 : limit)) + "px"
+  popup.style.maxHeight = Math.min(noteMenu ? 610 : 320, Math.max(72, beside ? height - 22 : limit)) + "px"
   const mh = popup.offsetHeight
   const cx = t.x + t.width / 2 - mw / 2,
     cy = t.y + t.height / 2 - mh / 2

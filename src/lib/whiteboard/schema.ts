@@ -27,6 +27,7 @@ export type DocType = "text" | "whiteboard"
 export type WbNode = {
   id: string
   kind: NodeKind
+  richText?: string
   note?: Note
   fillHex?: string
   fillOpacity?: number
@@ -240,6 +241,7 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     width: numberOrNull(map, "width"),
     height: numberOrNull(map, "height"),
     parentId: textOrNull(map, "parentId"),
+    ...(map.has("note") && text(map,"richText") ? { richText:text(map,"richText") }:{}),
     ...(map.has("note") ? { note: noteSchema.safeParse(map.get("note")).data } : {}),
     ...(browserEdition ? readExtras(key=>map.get(key)) : {}),
     ...(numberOrNull(map, "expandedWidth") ? { expandedWidth: Math.min(16000, number(map,"expandedWidth",320)) } : {}),

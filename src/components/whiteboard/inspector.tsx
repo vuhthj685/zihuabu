@@ -27,7 +27,7 @@ import {
   type WbNode,
 } from "@/lib/whiteboard/schema"
 import { NoteTools } from "./sticky"
-import { maxNote } from "@/lib/whiteboard/sticky"
+import {useWhiteboardActions} from "./actions-context"
 import { NodePaint, EdgePaint } from "./paint"
 import { MAX_ALT, MAX_BODY_TEXT, MAX_LABEL, MAX_TITLE, reshape } from "@/lib/whiteboard/limits"
 import type { NodeShape } from "@/lib/whiteboard/shapes"
@@ -207,6 +207,7 @@ function NameField({
 }) {
   const translate = useTranslations()
 
+  const {editNote}=useWhiteboardActions()
   const field = "min-w-0 flex-1 rounded-md border-0 bg-transparent px-1.5 py-1 text-sm font-medium shadow-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 md:text-sm"
   if ("edge" in selection)
     return (
@@ -221,7 +222,7 @@ function NameField({
       />
     )
   const { node } = selection
-  if(node.note)return <Textarea id="wb-title" aria-label={translate("Sticky note")} value={node.title} className={field} maxLength={maxNote} onChange={e=>onNodeChange({title:e.target.value})}/>
+  if(node.note)return <button type="button" className={field} disabled={!editNote||node.note.locked||node.note.collapsed} onClick={()=>editNote?.(node.id)}>{translate("Edit note")}</button>
   return (
     <Input
       id="wb-title"

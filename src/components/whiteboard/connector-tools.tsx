@@ -6,7 +6,7 @@ import { EdgePaint } from "./paint"
 import { MAX_LABEL } from "@/lib/whiteboard/limits"
 import { capPaths } from "@/lib/whiteboard/edge-path"
 
-export type Palette = "note" | "tag" | "color" | "shape" | "more" | "start" | "end" | "ink" | "path" | "label" | "options" | null
+export type Palette = "noteExport" | "note" | "tag" | "color" | "shape" | "more" | "start" | "end" | "ink" | "path" | "label" | "options" | null
 type Tip = EndStyle | "none"
 const names = { none: "None", triangle: "Solid arrow", open: "Open arrow", dot: "Solid dot", diamond: "Diamond", bar: "End bar" }
 const directions = [

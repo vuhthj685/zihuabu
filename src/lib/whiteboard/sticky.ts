@@ -11,6 +11,15 @@ export const papers = {
 } as const
 export const noteSchema = z.object({
   paper: z.enum(paperKeys),
+  modern:z.boolean().optional(),auto:z.boolean().optional(),minHeight:z.number().min(40).max(4000).optional(),
+  font:z.enum(["system","song","kai","mono","hei"]).optional(),
+  padding:z.tuple([z.number(),z.number(),z.number(),z.number()]).refine(p=>p.every(v=>v>=0&&v<=80)).optional(),
+  leading:z.number().min(1).max(3).optional(),gap:z.number().min(0).max(48).optional(),tracking:z.number().min(-1).max(10).optional(),
+  decor:z.boolean().optional(),shadow:z.number().int().min(0).max(3).optional(),
+  stroke:z.string().regex(/^#[a-f0-9]{6}$/i).optional(),weight:z.number().min(0).max(12).optional(),
+  dashed:z.boolean().optional(),radius:z.number().min(0).max(80).optional(),
+  scale:z.number().min(.25).max(6).optional(),locked:z.boolean().optional(),collapsed:z.boolean().optional(),
+  expandedHeight:z.number().min(40).max(4000).optional(),order:z.number().min(-1500).max(1500).optional(),
   vertical: z.enum(["top", "middle", "bottom"]).optional(),
   bold: z.boolean().optional(),
   italic: z.boolean().optional(),
@@ -19,17 +28,18 @@ export const noteSchema = z.object({
   handwriting: z.boolean().optional(),
 })
 export type Note = z.infer<typeof noteSchema>
-export const maxNote = 3000
+
 
 // A single set of vector paths is used for the six thumbnails, the canvas and the exported diagram.
-export function paperArt(paper: Note["paper"], w: number, h: number, fill = papers[paper].color as string) {
+export function paperArt(paper: Note["paper"], w: number, h: number, fill = papers[paper].color as string, note?:Note) {
   w = Math.min(w, 4000)
   h = Math.min(h, 4000)
   const paths: { d: string; fill: string; opacity: number; stroke?: string }[] = []
   function path(d: string, color: string, opacity = 1, stroke?: string) {
     paths.push({ d, fill: color, opacity, stroke })
   }
-  const s = Math.min(w / 238, h / 192),
+  if(note?.decor===false) return [{d:"M0 0H"+w+"V"+h+"H0Z",fill,opacity:1,stroke:undefined}]
+  const s = note?.modern ? Math.min(w/320, h/240, note.scale??1) : Math.min(w / 238, h / 192),
     f = 35 * s
   const base = `M0 0H${w}`
   if (paper === "fold") {
@@ -62,7 +72,9 @@ export function paperArt(paper: Note["paper"], w: number, h: number, fill = pape
       )
     }
     if (paper === "pin") {
+      const factor=note?.modern?.72:1
       function circle(x: number, y: number, r: number, c: string) {
+        x*=factor; y*=factor; r*=factor
         path(`M${w / 2 + (x - r) * s} ${y * s}a${r * s} ${r * s} 0 1 1 ${2 * r * s} 0a${r * s} ${r * s} 0 1 1 ${-2 * r * s} 0`, c)
       }
       circle(0.5, 20, 10.5, "#963036")

@@ -1,4 +1,4 @@
-import { PanelLeft, ChevronRight, Maximize, ArrowLeft, FileArchive, FileText, Folder, LayoutGrid, List, MoreHorizontal, FolderPlus, Globe, Plus, Search, Menu, Presentation as PresentIcon, Trash2, Workflow } from "lucide-react"
+import { ChevronDown, GitBranch, Table2, SquareDashed, PanelLeft, ChevronRight, Maximize, ArrowLeft, FileArchive, FileText, Folder, LayoutGrid, List, MoreHorizontal, FolderPlus, Globe, Plus, Search, Menu, Presentation as PresentIcon, Trash2, Workflow } from "lucide-react"
 import { ThemeProvider } from "next-themes"
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createRoot } from "react-dom/client"
@@ -703,13 +703,23 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     </div>}
     <div className="relative flex min-h-0 flex-1">
       <aside className={`${nav ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-64 min-h-0 flex-col border-r border-rule bg-sheet sm:static ${hideNav||focusMode?"sm:hidden":"sm:flex"} sm:w-56`}>
-        <div className="flex flex-wrap items-center gap-1 border-b border-rule p-2">
-          <Button size="sm" variant="ghost" onClick={() => void newDocument("whiteboard")}><Plus />{t("Whiteboard")}</Button>
-          <Button size="sm" variant="ghost" onClick={() => void newDocument("text")}><Plus />{t("Page")}</Button>
-          <Button size="icon-sm" variant="ghost" aria-label={t("New folder")} onClick={() => perform(newFolder())}><FolderPlus /></Button>
-          <Button size="sm" variant="ghost" onClick={()=>void newDocument("whiteboard","plain")}><Plus/>{t("Flowchart")}</Button>
-          <Button size="sm" variant="ghost" onClick={()=>void newDocument("whiteboard","mind")}><Plus/>{t("Mind map")}</Button>
-          <Button size="sm" variant="ghost" onClick={()=>void newDocument("whiteboard","grid")}><Plus/>{t("Data table")}</Button>
+        <div className="flex items-center gap-1.5 border-b border-rule px-3 py-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={
+              <Button size="sm" variant="outline" className="flex-1 justify-start gap-2 text-cobalt">
+                <Plus />{t("New")}<ChevronDown className="ml-auto text-graphite" />
+              </Button>
+            } />
+            <DropdownMenuContent align="start" className="w-48">
+              <DropdownMenuItem onClick={() => void newDocument("whiteboard")}><SquareDashed />{t("Blank canvas")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void newDocument("text")}><FileText />{t("Page")}</DropdownMenuItem>
+              <div className="mt-1 border-t border-rule px-2 pt-2 pb-1 text-xs text-graphite">{t("Canvas templates")}</div>
+              <DropdownMenuItem onClick={() => void newDocument("whiteboard","plain")}><Workflow />{t("Flowchart")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void newDocument("whiteboard","mind")}><GitBranch />{t("Mind map")}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void newDocument("whiteboard","grid")}><Table2 />{t("Data table")}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button size="icon-sm" variant="ghost" title={t("New folder")} aria-label={t("New folder")} onClick={() => perform(newFolder())}><FolderPlus /></Button>
         </div>
         <nav className="flex-1 overflow-auto p-2" aria-label={t("Documents")}>{tree(null, null)}
           <Button size="sm" variant="ghost" aria-expanded={trash} className="mt-2" onClick={() => setTrash(!trash)}><Trash2 />{t("Trash")}</Button>

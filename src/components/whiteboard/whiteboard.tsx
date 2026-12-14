@@ -19,7 +19,8 @@ import {
   useReactFlow,
   useStoreApi,
 } from "@xyflow/react"
-import { StickyNote, Plus, CircleDot, Copy, Map as MapIcon, Eraser, Layers3, Lasso, LayoutGrid, Pencil, Trash2 } from "lucide-react"
+import {NoteExport} from "./note-export"
+import { Download,Lock,LockOpen, ChevronsUp,ChevronsDown, StickyNote, Plus, CircleDot, Copy, Map as MapIcon, Eraser, Layers3, Lasso, LayoutGrid, Pencil, Trash2 } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useTheme } from "next-themes"
 import { layouts, placeDiagram, traceLinks, type Layout } from "@/lib/whiteboard/diagram-layout"
@@ -72,6 +73,7 @@ import { editTopics,topicFields,structures,type TopicCommand } from "@/lib/white
 import { NODE_SHAPES, SHAPE_LABELS, shapeGeometry } from "@/lib/whiteboard/shapes"
 import { Settings2, Check, Tag, Paperclip, Palette, Ellipsis, GitBranch, Shapes } from "lucide-react"
 import { alignBoxes, alignments, snapper, type Guide } from "@/lib/whiteboard/alignment"
+import { newNote } from "@/lib/whiteboard/note-doc"
 import { NoteTools } from "./sticky"
 import { NodePaint } from "./paint"
 import { InsertMenu,items,ToolRing,type Item,type Point,type Popup,type ToolKey } from "./quick-tools"
@@ -202,7 +204,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const [pastedMermaid, setPastedMermaid] = useState<string | null>(null)
   // The node whose name is being typed on the canvas, and the box drawn with
   // Tab a moment ago, which Escape takes away again while it has no name.
-  const [{id:naming, caret}, editName] = useState<{id:string|null;caret?:number}>({id:null})
+  const [{id:naming, caret,notePoint}, editName] = useState<{id:string|null;caret?:number;notePoint?:{left:number;top:number}}>({id:null})
   const setNaming = useCallback((id:string|null, caret?:number)=>editName({id,caret}),[])
   const drawn = useRef<string | null>(null)
   // Link cards whose page is still being read.
@@ -340,7 +342,12 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     })
   }, [nested.nodes, nested.edges, nested.scene, visible.edges,wb.layers])
 
-  const displayed=useMemo(()=>nested.nodes.map(n=>n.data.wb.concealed?{...n,hidden:true,selected:false}:n),[nested.nodes])
+  const displayed=useMemo(()=>nested.nodes.map(n=>{
+    const note=n.data.wb.note
+    if(n.data.wb.concealed)return {...n,hidden:true,selected:false}
+    if(!note)return n
+    return {...n,zIndex:(n.zIndex??0)+(note.order??0),...(note.locked?{draggable:false,connectable:false,deletable:false}: {})}
+  }),[nested.nodes])
   const selectedNodes = useMemo(() => displayed.filter((node) => node.selected), [displayed])
   const selectedEdges = useMemo(() => edges.filter((edge) => edge.selected), [edges])
 
@@ -639,7 +646,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   function placeItem(k:Item,at:Point|null,custom?:Partial<WbNode>){
     if(!canEdit)return
     setMenu(null)
-    if(k==="media"||k==="image")return addition("media",at)
+    if(k==="media")return addition("media",at)
     if(k==="group"||k==="text"||k==="plain")return add(k,at)
     // A deliberate insertion point on an empty canvas takes priority over initial fit.
     if (at && browser && !wb.nodes.length) fittedFor.current=context.whiteboardId
@@ -650,7 +657,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const title=translate(items[k][0])
     let fields:Partial<WbNode>={kind:"plain",width:240,height:114,title}
     if(k==="mind") fields={...fields,...topicFields(translate("Central topic"))} as Partial<WbNode>
-    else if(k==="note")fields={...fields,title:"",width:238,height:192,note:{paper:"fold"}}
+    else if(k==="note")fields={...fields,...newNote()}
     else if(k==="tag")fields={...fields,width:112,height:38,color:"green",shape:"rounded"}
     else if(k==="template"){
       const value=localStorage.getItem("canvas-block-template")
@@ -722,6 +729,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       if(k==="file")requestAnimationFrame(()=>root.current?.querySelector<HTMLElement>("[data-attachments]")?.scrollIntoView({block:"nearest"}))
     }
     if(!n)return
+    if(n.note?.locked)return toast.info(translate("Unlock the note first"))
     if(k==="rename"){if(n.kind==="plain"||n.kind==="text")setNaming(id);else setInspectorFor(id)}
     if(k==="copy")duplicate()
     if(k==="child"){
@@ -736,16 +744,19 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   function saveTemplate(n:WbNode){
     const {title,width,height,shape,color,block,tags}=n
     try{
-      localStorage.setItem("canvas-block-template",JSON.stringify({title,note:n.note,fontSize:n.fontSize,textAlign:n.textAlign,fillHex:n.fillHex,strokeHex:n.strokeHex,fillOpacity:n.fillOpacity,width:width??200,height:height??80,shape,color,tags,block:block?.kind==="sync"?undefined:block?.kind==="records"?{...block,rows:[]}:block}))
+      localStorage.setItem("canvas-block-template",JSON.stringify({title,richText:n.richText,note:n.note,fontSize:n.fontSize,textAlign:n.textAlign,fillHex:n.fillHex,strokeHex:n.strokeHex,fillOpacity:n.fillOpacity,width:width??200,height:height??80,shape,color,tags,block:block?.kind==="sync"?undefined:block?.kind==="records"?{...block,rows:[]}:block}))
       toast.success(translate("Template saved."))
     }catch{toast.error(translate("This browser could not save the changes."))}
   }
 
-  const handlers=useRef({openObject,rename,toggleExpansion,patchEdge:nested.patchEdge,patchNode:nested.patchNode,topic,newPage})
-  useLayoutEffect(()=>{handlers.current={openObject,rename,toggleExpansion,patchEdge:nested.patchEdge,patchNode:nested.patchNode,topic,newPage}})
+  const noteHome=(id:string)=>({orgId:context.orgId,projectId:context.projectId,documentId:nested.child(id)?.board??context.whiteboardId})
+  const handlers=useRef({noteHome,openObject,rename,toggleExpansion,patchEdge:nested.patchEdge,patchNode:nested.patchNode,topic,newPage})
+  useLayoutEffect(()=>{handlers.current={noteHome,openObject,rename,toggleExpansion,patchEdge:nested.patchEdge,patchNode:nested.patchNode,topic,newPage}})
   const actions = useMemo<import("./actions-context").WhiteboardActions>(
     () => ({
-      repository,naming,caret,finishNaming,pendingLinks,
+      repository,naming,caret,finishNaming,pendingLinks,notePoint,
+      noteHome:id=>handlers.current.noteHome(id),
+      editNote:canExpand?id=>{setPalette(null);setInspectorFor(null);setNaming(id)}:undefined,
       patchNode:canExpand?(id,patch)=>handlers.current.patchNode(id,patch):undefined,
       addTopic:canExpand?id=>handlers.current.topic(id,"sub"):undefined,
       findTag:tag=>window.dispatchEvent(new CustomEvent("find-tag",{detail:tag})),
@@ -754,7 +765,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       rename:(id,title)=>handlers.current.rename(id,title),
       toggleExpansion:canExpand?id=>handlers.current.toggleExpansion(id):undefined,
       patchEdge:canExpand?(id,patch)=>handlers.current.patchEdge(id,patch):undefined,
-    }),[repository,naming,caret,finishNaming,pendingLinks,canExpand]
+    }),[repository,naming,caret,finishNaming,pendingLinks,canExpand,setNaming,notePoint]
   )
   // Keep the index of references in step with the content (R1.7). Debounced,
   // and keyed on the links alone so moving things around does not trigger it.
@@ -1228,6 +1239,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   }
 
   function removeSelection() {
+    if(selectedNodes.some(n=>n.data.wb.note?.locked))return toast.info(translate("Unlock the note first"))
     if (!canEdit || selectedNodes.length + selectedEdges.length === 0) return
     if(selectedId&&selectedNodes[0]?.data.wb.topic){
       const owner=nested.child(selectedId)
@@ -1296,7 +1308,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     height: node.measured?.height ?? node.height ?? node.data.wb.height ?? DEFAULT_SIZE.plain.height!,
   })
   const canName = (node: FlowNode | undefined) =>
-    canEdit && !!node && (node.data.wb.kind === "plain" || node.data.wb.kind === "text")
+    canEdit && !!node && !node.data.wb.note?.locked && !node.data.wb.note?.collapsed && (node.data.wb.kind === "plain" || node.data.wb.kind === "text")
 
   // Tab and Shift+Tab (lib/whiteboard/keyboard-drawing.ts): the next box,
   // to the right of `fromId` with an arrow from it, or below it with arrows
@@ -1571,8 +1583,12 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     if(browser&&key==="escape"&&(palette||inspectorFor||panning||connecting!==null||menu||drawing||shapeToDraw||ring||pinMode)){
       return run(()=>{setInspectorFor(null);setPalette(null);setPanning(false);setConnecting(null);setMenu(null);setDrawing(null);setShapeToDraw(null);setRing(null);setPinMode(false)})
     }
+    if (selectedNodes.some(n=>n.data.wb.note?.locked) &&
+        (key==="tab"||key==="enter"||key==="f2"||key.startsWith("arrow")||isModKey(event)&&["g","x"].includes(key))) {
+      return run(()=>toast.info(translate("Unlock the note first")))
+    }
     if(browser&&canEdit&&key==="/"&&!isModKey(event))return run(()=>showMenu(pointer.current))
-    if(browser&&selectedId&&canEdit&&key==="f2")return run(()=>setNaming(selectedId))
+    if(browser&&selectedId&&canName(selectedNodes[0])&&key==="f2")return run(()=>setNaming(selectedId))
     if(browser&&canEdit&&selectedId&&selectedNodes[0]?.data.wb.topic&&!isModKey(event)&&!event.altKey&&!target.closest(OWN_KEYS)){
       if(key==="tab")return run(()=>topic(selectedId,event.shiftKey?"parent":"sub"))
       if(key==="enter")return run(()=>topic(selectedId,"peer"))
@@ -1958,8 +1974,11 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           snapGrid={[GRID, GRID]}
           onNodeDoubleClick={(event, node) => {
             const target = event.target as Element
-            if (target.closest("textarea,input,button,select")) return
+            if (target.closest("textarea,input,button,select,[contenteditable=true]")) return
+            if(node.data.wb.note?.locked)return
+            if(node.data.wb.note?.collapsed){nested.patchNode(node.id,{note:{...node.data.wb.note,collapsed:false},height:node.data.wb.note.expandedHeight??240});return}
             if (browser && canEdit && canName(node)) {
+              if(node.data.wb.note)return editName({id:node.id,notePoint:{left:event.clientX,top:event.clientY}})
               const label=target.closest("[data-name]")
               if(label || !node.data.wb.docId) {
                 const length=node.data.wb.title.length
@@ -2049,10 +2068,19 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             </svg>
           </ViewportPortal>}
           {browser&&selectedId&&!panelOpen&&!naming&&!ring&&!menu&&!drawing&&!shapeToDraw&&!panning&&connecting===null&&!selectedNodes[0]?.dragging&&<SelectionBar key={selectedId} id={selectedNodes[0]?.id} edge={selectedEdges[0]} close={()=>setPalette(null)}>
-            {canEdit&&selectedNodes[0]&&<>
+            {canEdit&&selectedNodes[0]?.data.wb.note&&(()=>{
+ const n=selectedNodes[0].data.wb,note=n.note!
+ const action=(patch:Partial<WbNode>)=>{setPalette(null);nested.patchNode(selectedId,patch)}
+ return <>
+ {!note.locked&&!note.collapsed&&<Tool iconOnly label={translate("Edit note")} onClick={()=>{setPalette(null);setNaming(selectedId)}}><Pencil/></Tool>}
+ {!note.locked&&<Tool iconOnly label={translate(note.collapsed?"Expand note":"Collapse note")} onClick={()=>action({height:note.collapsed?note.expandedHeight??240:48,note:{...note,collapsed:!note.collapsed,expandedHeight:note.collapsed?undefined:n.height??240}})}>{note.collapsed?<ChevronsDown/>:<ChevronsUp/>}</Tool>}
+ <Tool iconOnly expanded={palette==="noteExport"} label={translate("Copy and export")} onClick={()=>setPalette(palette==="noteExport"?null:"noteExport")}><Download/></Tool>
+ <Tool iconOnly label={translate(note.locked?"Unlock note":"Lock note")} onClick={()=>action({note:{...note,locked:!note.locked}})}>{note.locked?<LockOpen/>:<Lock/>}</Tool></>
+ })()}
+ {canEdit&&selectedNodes[0]&&!selectedNodes[0].data.wb.note?.locked&&!selectedNodes[0].data.wb.note?.collapsed&&<>
               {selectedNodes[0].data.wb.topic?<><Tool iconOnly label={translate("Add subtopic")} onClick={()=>topic(selectedId,"sub")}><Plus/></Tool>
               <Tool iconOnly label={translate("Toggle branch")} onClick={()=>topic(selectedId,"fold")}><GitBranch/></Tool></>:
-              selectedNodes[0].data.wb.kind==="plain"&&!selectedNodes[0].data.wb.block&&!selectedNodes[0].data.nested&&
+              selectedNodes[0].data.wb.kind==="plain"&&!selectedNodes[0].data.wb.note&&!selectedNodes[0].data.wb.block&&!selectedNodes[0].data.nested&&
               <Tool iconOnly label={translate("Add connected node")} onClick={()=>drawNext("right",selectedId)}><Plus/></Tool>}
               <i/>
               <Tool iconOnly expanded={palette==="color"} label={translate("Change color")} onClick={()=>chooseTool("color")}><Palette/></Tool>
@@ -2064,14 +2092,14 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             {canEdit&&selection&&"edge" in selection&&
               <ConnectorTools edge={selection.edge} onChange={patch=>nested.patchEdge(selectedId,patch)}
                 menu={palette} open={setPalette} settings={()=>setInspectorFor(selectedId)} remove={removeSelection}/>}
-            {selectedNodes[0]&&canEdit&&<i/>}
-            {(selectedNodes[0]||!canEdit)&&<Tool iconOnly label={translate("Object settings")} onClick={()=>{setPalette(null);setInspectorFor(selectedId)}}><Settings2/></Tool>}
-            {canEdit&&selectedNodes[0]&&<Tool iconOnly expanded={palette==="more"} label={translate("More actions")} onClick={()=>setPalette(palette==="more"?null:"more")}><Ellipsis/></Tool>}
+            {selectedNodes[0]&&canEdit&&!selectedNodes[0].data.wb.note?.locked&&<i/>}
+            {(selectedNodes[0]||!canEdit)&&!selectedNodes[0]?.data.wb.note?.locked&&!selectedNodes[0]?.data.wb.note?.collapsed&&<Tool iconOnly label={translate("Object settings")} onClick={()=>{setPalette(null);setInspectorFor(selectedId)}}><Settings2/></Tool>}
+            {canEdit&&selectedNodes[0]&&!selectedNodes[0].data.wb.note?.locked&&!selectedNodes[0].data.wb.note?.collapsed&&<Tool iconOnly expanded={palette==="more"} label={translate("More actions")} onClick={()=>setPalette(palette==="more"?null:"more")}><Ellipsis/></Tool>}
           {selectedNodes[0]&&palette&&canEdit&&
              <div data-selection-popup={palette} data-whiteboard-menu="" role="group" className="nowheel" onClick={event=>{
                if(palette!=="tag"&&palette!=="color"&&palette!=="note"&&(event.target as HTMLElement).closest("button"))setPalette(null)
              }}>
-             {palette==="tag"?<form onSubmit={event=>{
+             {palette==="noteExport"?<NoteExport node={selectedNodes[0].data.wb}/>:palette==="tag"?<form onSubmit={event=>{
                event.preventDefault()
                const tag=String(new FormData(event.currentTarget).get("tag")??"").trim()
                if(tag)nested.patchNode(selectedId,{tags:[...new Set([...(selectedNodes[0].data.wb.tags??[]),tag])].slice(0,32)})
@@ -2091,7 +2119,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                 </button>
               }):<>
               {selectedNodes[0].data.wb.topic&&<>
-                {([["sub","Add subtopic"],["peer","Add sibling"],["parent","Add parent"],["up","Move topic up"],["down","Move topic down"],["hide","Hide only this topic"],["restore","Show hidden topics"],["collapse","Fold all topics"],["expand","Expand all topics"]] as const).map(([cmd,label])=>
+                {([["peer","Add sibling"],["parent","Add parent"],["up","Move topic up"],["down","Move topic down"],["hide","Hide only this topic"],["restore","Show hidden topics"],["collapse","Fold all topics"],["expand","Expand all topics"]] as const).map(([cmd,label])=>
                 <Button key={cmd} size="sm" variant="ghost" onClick={()=>topic(selectedId,cmd)}>{translate(label)}</Button>)}
                 {[2,3].map(depth=><Button key={depth} size="sm" variant="ghost" onClick={()=>topic(selectedId,"depth",String(depth))}>{translate(depth===2?"Show two levels":"Show three levels")}</Button>)}
                 {Object.entries(structures).map(([key,label])=><Button key={key} variant="outline" size="sm" onClick={()=>topic(selectedId,"layout",key)}>{translate(label)}</Button>)}
@@ -2103,7 +2131,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <Button size="sm" variant="ghost" onClick={()=>nested.patchNode(selectedId,{boundary:!selectedNodes[0].data.wb.boundary})}>{translate("Branch boundary")}</Button>
               <Button size="sm" variant="ghost" onClick={()=>changeLevel(false)}>{translate("Pack into child canvas")}</Button>
               </>}
-              {canName(selectedNodes[0])&&<Button variant="ghost" size="sm" onClick={()=>setNaming(selectedId)}>{translate("Edit name")}</Button>}
+              {!selectedNodes[0].data.wb.note&&canName(selectedNodes[0])&&<Button variant="ghost" size="sm" onClick={()=>setNaming(selectedId)}>{translate("Edit name")}</Button>}
               <Button variant="ghost" size="sm" onClick={()=>chooseTool("child")}>{translate(selectedNodes[0].data.wb.docId?"Open":"Child canvas")}</Button>
               <Button variant="ghost" size="sm" onClick={duplicate}>{translate("Duplicate")}</Button>
               <Button variant="ghost" size="sm" onClick={()=>saveTemplate(selectedNodes[0].data.wb)}>{translate("Save card as template")}</Button>
@@ -2321,7 +2349,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               nested.patchEdge(id, change)
             }}
             // The same as the Delete key, for a touch screen that has none.
-            onNext={browser && canEdit && !selectedNodes[0]?.data.wb.topic && !selectedNodes[0]?.data.wb.block && selectedNodes[0]?.data.wb.kind === "plain" && !selectedNodes[0].data.nested && !selectedNodes[0].data.port
+            onNext={browser && canEdit && !selectedNodes[0]?.data.wb.topic && !selectedNodes[0]?.data.wb.block && !selectedNodes[0]?.data.wb.note && selectedNodes[0]?.data.wb.kind === "plain" && !selectedNodes[0].data.nested && !selectedNodes[0].data.port
               ? () => drawNext("right", selectedNodes[0].id) : undefined}
             onDelete={canEdit ? removeSelection : undefined}
             onClose={() => {setInspectorFor(null);setDismissed(selectedId)}}

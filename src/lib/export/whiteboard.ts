@@ -91,7 +91,7 @@ export function whiteboardFile({
       ...(node.ink ? { ink: node.ink, pen_width: node.penWidth } : {}),
       ...(node.rotation ? { rotation: node.rotation } : {}),
       color: node.color,
-      ...(node.note ? {note:node.note,font_size:node.fontSize,text_align:node.textAlign}:{}),
+      ...(node.note ? {note:node.note,rich_text:node.richText,font_size:node.fontSize,text_align:node.textAlign}:{}),
       ...(node.fillHex ? {fill_hex:node.fillHex}:{}),
       ...(node.strokeHex ? {stroke_hex:node.strokeHex}:{}),
       ...(node.fillOpacity !== undefined ? {fill_opacity:node.fillOpacity}:{}),

@@ -1,6 +1,7 @@
 import { applyUpdate,Doc,encodeStateAsUpdate,mergeUpdates } from "yjs"
 import { transferObjects, type TransferRequest } from "@/lib/whiteboard/transfer"
-import { nodesMap,toYMap } from "@/lib/whiteboard/schema"
+import {replaceNoteText} from "@/lib/whiteboard/note-doc"
+import { nodesMap,toYMap,readNode } from "@/lib/whiteboard/schema"
 import { mediaPath,parseMediaPath } from "@/lib/whiteboard/media"
 
 import type { ItemIcon } from "@/lib/item-icon"
@@ -121,7 +122,15 @@ export async function renameOwned(projectId:string, id:string, title:string) {
         applyUpdate(doc,load.result)
         const node=nodesMap(doc).get(card)
         if(node?.get("docId")===id){
-          node.set("title",title)
+          if(node.get("note")){
+            const note=readNode(card,node)
+            if(!note.note||note.note.locked)return
+            const first=note.title.split("\n")[0],start=first.startsWith("☑ ")?2:0
+            const result=replaceNoteText(note,[{start,from:first.slice(start),to:title}])
+            if(!result)return
+            node.set("richText",result.richText)
+            node.set("title",result.title)
+          }else node.set("title",title)
           states.put(encodeStateAsUpdate(doc),board)
         }
       }catch{tx.abort()}finally{doc.destroy()}

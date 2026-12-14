@@ -13,7 +13,6 @@ import {
   Eraser,
   FileText,
   Hand,
-  Image,
   LayoutTemplate,
   Link,
   Lasso,
@@ -50,8 +49,7 @@ export const items = {
   mind: ["Mind map", GitBranch],
   tag: ["Color tag", Tag],
   task: ["Task", CheckSquare],
-  image: ["Picture", Image],
-  media: ["Video or file", Paperclip],
+  media: ["Image, video or file", Paperclip],
   table: ["Simple table", Table2],
   columns: ["Columns", Columns2],
   highlight: ["Highlight block", Highlighter],
@@ -215,13 +213,17 @@ export function InsertMenu({ at, pick, close }: { at: Point; pick: (k: Item) => 
     try {
       return (localStorage.getItem(recentKey) || "")
         .split(",")
+        .map(k=>k==="image"?"media":k)
         .filter((v): v is Item => list.includes(v as Item))
         .slice(0, 3)
     } catch {
       return []
     }
   })
-  const matched = list.filter((k) => t(items[k][0]).toLowerCase().includes(query.toLowerCase()))
+  const term = query.trim().toLowerCase()
+  const shownRecent = term ? [] : Array.from(new Set(recent))
+  const matched = list.filter((k) => !shownRecent.includes(k) && t(items[k][0]).toLowerCase().includes(term))
+  const first = shownRecent[0] ?? matched[0]
   function choose(k: Item) {
     try {
       localStorage.setItem(recentKey, [k, ...recent.filter((v) => v !== k)].slice(0, 3).join(","))
@@ -242,8 +244,8 @@ export function InsertMenu({ at, pick, close }: { at: Point; pick: (k: Item) => 
         style={{ left: at.x, top: at.y }}
         onKeyDown={(e) => {
           if (e.key === "Escape") close()
-          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && matched.length)
-            choose(matched[0])
+          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.target instanceof HTMLInputElement && first)
+            choose(first)
           e.stopPropagation()
         }}
       >
@@ -256,10 +258,10 @@ export function InsertMenu({ at, pick, close }: { at: Point; pick: (k: Item) => 
           onChange={(e) => search(e.target.value)}
         />
         <div className="overflow-auto">
-          {!matched.length && <div className="p-4 text-sm">{t("No results")}</div>}
+          {!first && <div className="p-4 text-sm">{t("No results")}</div>}
           {(
             [
-              ["Recently used", query ? [] : recent],
+              ["Recently used", shownRecent],
               ["Basic blocks", matched.filter((k) => list.indexOf(k) < list.indexOf("grid"))],
               ["Database views", matched.filter((k) => list.indexOf(k) >= list.indexOf("grid"))],
             ] as [string, Item[]][]

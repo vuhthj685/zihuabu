@@ -199,7 +199,62 @@
 
 .react-flow .react-flow__edge:has(.react-flow__edgeupdater:hover) .edge-end { opacity:1 }
 
-[data-selection-popup="note"] {width:248px;padding:9px}
+[data-selection-popup="note"] {width:268px;padding:10px}
 [data-note-tools] button {display:flex;gap:4px;align-items:center;justify-content:center;border-radius:5px;min-width:28px;min-height:27px;cursor:pointer}
 [data-note-tools] button[aria-pressed=true] {background:#397aff18;color:#3370ff}
-[data-paper] .note-editor {font:inherit;text-align:inherit;color:inherit;text-decoration:inherit;min-height:1.45em;flex-shrink:0}
+
+.note-room {position:absolute;display:flex;flex-direction:column;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.note-text {flex:none;width:100%;min-width:0}
+.note-prose {outline:none;white-space:pre-wrap;overflow-wrap:anywhere;line-break:strict;min-height:1lh;counter-reset:item}
+.editing .note-prose,.editing .note-prose * {user-select:text;cursor:text}
+.note-prose p {margin:0 0 var(--paragraph-gap);min-height:1lh}
+.note-prose p:last-child {margin-bottom:0}
+.note-prose[data-placeholder]:has(>p:only-child>span:is(:empty,:has(>br:only-child)))::before {content:attr(data-placeholder);position:absolute;opacity:.52;pointer-events:none}
+.note-prose [data-kind=heading] {font-size:1.4em;font-weight:700;line-height:1.42;margin-bottom:.25em}
+.note-prose [data-kind=subtitle] {font-size:1.14em;font-weight:600;margin-bottom:.2em}
+.note-prose [data-kind=quote] {border-left:.18em solid currentColor;padding-left:.65em;opacity:.8}
+.note-prose [data-kind=check],.note-prose [data-kind=bullet],.note-prose [data-kind=number]{display:flex;align-items:baseline;gap:.42em}
+.note-prose [data-kind=check]>span,.note-prose [data-kind=bullet]>span,.note-prose [data-kind=number]>span {min-width:0;flex:1}
+.note-prose [data-kind=check] input {flex:none;width:.95em;height:.95em;accent-color:#12825f;cursor:pointer}
+.note-prose [data-kind=check][data-done=yes]>span {text-decoration:line-through;opacity:.6}
+.note-prose [data-kind=bullet]::before {content:"•"}
+.note-prose [data-kind=number]::before {counter-increment:item;content:counter(item) "."}
+.note-prose hr {margin:.75em 0;border-color:currentColor;opacity:.32}
+.note-prose a {text-decoration:underline;color:#115db3;cursor:pointer}
+.note-prose table {table-layout:fixed;width:100%;border-collapse:collapse;margin:.35em 0}
+.note-prose td {padding:.2em .4em;border:1px solid #64748b80}
+.note-prose [data-file] {margin:.35em 0}
+.note-prose img {max-width:100%;max-height:180px;object-fit:contain;border-radius:5px}
+.note-prose .ProseMirror-selectednode {outline:2px solid #397aff}
+.note-prose ::selection {background:#558ff94a}
+.note-toolbar,.note-dropdown,.note-bubble {position:fixed;z-index:5000;background:var(--sheet);color:var(--ink);border:1px solid var(--rule);box-shadow:0 3px 8px #202b4410,0 10px 26px #202b4410;border-radius:11px;font-size:13px;max-width:calc(100vw - 18px);padding:5px;user-select:none}
+.note-toolbar {width:max-content}
+.note-row,.note-bubble,.note-dropdown>div,.note-dropdown label {display:flex;align-items:center;gap:2px;flex-wrap:wrap}
+.note-toolbar button,.note-toolbar select,.note-toolbar input:not([hidden]) {display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:28px;height:30px;padding:0 6px;border-radius:6px;cursor:pointer;outline-offset:-1px}
+.note-toolbar button:hover,.note-toolbar select:hover,.note-properties button:hover {background:#6783a815}
+.note-toolbar button:is([aria-expanded=true],[aria-pressed=true]) {color:#245ee5;background:#397aff1a}
+.note-toolbar .done {background:#2965ee;color:white;padding:0 10px;margin-left:4px}
+.note-toolbar .done:hover {background:#194ed7}
+.note-toolbar i {height:16px;border-left:1px solid var(--rule);margin:0 3px}
+.note-toolbar input:not([hidden]) {border:1px solid var(--rule);cursor:text;min-width:0}
+.note-toolbar input[type=number] {width:48px}
+.note-toolbar select {max-width:108px}
+.note-dropdown {position:absolute;display:grid;gap:6px;width:220px;padding:10px;max-height:min(310px,44dvh);overflow:auto}
+.note-dropdown label {justify-content:space-between;padding-left:6px}
+.note-dropdown select {max-width:100%}
+.note-dropdown .note-insert {display:grid;grid-template-columns:1fr 1fr;gap:3px}
+.note-dropdown .note-insert button {justify-content:flex-start;gap:7px}
+.note-dropdown .note-colors {display:grid;grid-template-columns:repeat(4,1fr)}
+.note-colors span {display:block;border-radius:50%;box-shadow:inset 0 0 0 1px #30353f26;width:21px;height:21px}
+.note-properties,.note-properties details>div {display:grid;gap:6px}
+.note-properties details>div {grid-template-columns:1fr 1fr}
+.note-properties summary {cursor:pointer;border-top:1px solid var(--rule);padding:8px 0 4px;font-weight:500}
+.note-properties label {display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.note-properties :is(input[type=number],select,input[type=color]) {border:1px solid var(--rule);border-radius:5px;padding:2px;width:55px;min-width:0;height:26px;background:var(--sheet)}
+.note-properties input[type=checkbox] {accent-color:#2965ee}
+.note-properties input[type=checkbox] {width:15px;height:15px;padding:0}
+.note-properties input[type=number] {padding:0 3px}
+.note-toolbar select option {background:var(--sheet)}
+.react-flow__node:has([data-paper][data-passive]) .react-flow__handle {opacity:0!important;pointer-events:none!important}
+.note-dropdown form {display:flex;flex-wrap:wrap}
+.note-dropdown form input {width:140px}

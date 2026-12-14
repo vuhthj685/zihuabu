@@ -15,6 +15,8 @@ export type WhiteboardActions = {
   // Opens the object's document the way its open mode says (R4.7, R4.8).
   openObject: (objectId: string) => void
   toggleExpansion?: (objectId: string) => void
+  noteHome?:(id:string)=>import("@/lib/whiteboard/media").MediaHome
+  editNote?:(id:string)=>void
   patchNode?: (id:string,patch:Partial<WbNode>)=>void
   addTopic?:(id:string)=>void
   findTag?:(tag:string)=>void
@@ -25,6 +27,7 @@ export type WhiteboardActions = {
   repository: ProjectSource | null
   // The node whose name is being typed on the canvas, if any.
   naming: string | null
+  notePoint?:{left:number;top:number}
   caret?: number
   rename: (nodeId: string, title: string) => void
   // Link cards whose page is still being read (lib/links).
