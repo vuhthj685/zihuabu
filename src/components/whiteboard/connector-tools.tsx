@@ -1,11 +1,12 @@
 "use client"
 import { ArrowLeftRight, Check, ChevronDown, Ellipsis, TextCursorInput, Settings2, Trash2 } from "lucide-react"
 import { useTranslations } from "@/lib/i18n/client"
-import { type WbEdge, type EndStyle, COLORS, COLOR_KEYS, ENDS } from "@/lib/whiteboard/schema"
+import { type WbEdge, type EndStyle, COLORS, ENDS } from "@/lib/whiteboard/schema"
+import { EdgePaint } from "./paint"
 import { MAX_LABEL } from "@/lib/whiteboard/limits"
 import { capPaths } from "@/lib/whiteboard/edge-path"
 
-export type Palette = "tag" | "color" | "shape" | "more" | "start" | "end" | "ink" | "path" | "label" | "options" | null
+export type Palette = "note" | "tag" | "color" | "shape" | "more" | "start" | "end" | "ink" | "path" | "label" | "options" | null
 type Tip = EndStyle | "none"
 const names = { none: "None", triangle: "Solid arrow", open: "Open arrow", dot: "Solid dot", diamond: "Diamond", bar: "End bar" }
 const directions = [
@@ -90,7 +91,7 @@ export function ConnectorTools({
     })
     open(null)
   }
-  const swatch = edge.color === "default" ? "var(--graphite)" : COLORS[edge.color].stroke
+  const swatch = edge.strokeHex ?? (edge.color === "default" ? "var(--graphite)" : COLORS[edge.color].stroke)
   function trigger(key: Palette, label: string, icon: React.ReactNode, chevron = true) {
     return (
       <button
@@ -138,38 +139,7 @@ export function ConnectorTools({
                 {(flip ? start : end) === tip && <Check size={14} />}
               </button>
             ))}
-          {popup === "ink" && (
-            <>
-              <strong>{t("Line color")}</strong>
-              <div className="swatches">
-                {COLOR_KEYS.map((k) => (
-                  <button
-                    type="button"
-                    key={k}
-                    title={t(COLORS[k].label)}
-                    aria-label={t(COLORS[k].label)}
-                    aria-pressed={edge.color === k}
-                    onClick={() => onChange({ color: k })}
-                  >
-                    <span style={{ background: k === "default" ? "var(--graphite)" : COLORS[k].stroke }} />
-                  </button>
-                ))}
-              </div>
-              <strong>{t("Opacity")}</strong>
-              <div className="line-grid">
-                {[1, 0.8, 0.6, 0.4, 0.2].map((v) => (
-                  <button
-                    type="button"
-                    key={v}
-                    aria-pressed={(edge.lineOpacity ?? 1) === v}
-                    onClick={() => onChange({ lineOpacity: v })}
-                  >
-                    {v * 100}%
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
+          {popup === "ink" && <EdgePaint edge={edge} onChange={onChange} />}
           {popup === "path" && (
             <>
               <strong>{t("Connector path")}</strong>

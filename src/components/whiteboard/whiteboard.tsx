@@ -19,7 +19,7 @@ import {
   useReactFlow,
   useStoreApi,
 } from "@xyflow/react"
-import { Plus, CircleDot, Copy, Map as MapIcon, Eraser, Layers3, Lasso, LayoutGrid, Pencil, Trash2 } from "lucide-react"
+import { StickyNote, Plus, CircleDot, Copy, Map as MapIcon, Eraser, Layers3, Lasso, LayoutGrid, Pencil, Trash2 } from "lucide-react"
 import dynamic from "next/dynamic"
 import { useTheme } from "next-themes"
 import { layouts, placeDiagram, traceLinks, type Layout } from "@/lib/whiteboard/diagram-layout"
@@ -71,6 +71,9 @@ import { freeSpot } from "@/lib/whiteboard/content"
 import { editTopics,topicFields,structures,type TopicCommand } from "@/lib/whiteboard/topics"
 import { NODE_SHAPES, SHAPE_LABELS, shapeGeometry } from "@/lib/whiteboard/shapes"
 import { Settings2, Check, Tag, Paperclip, Palette, Ellipsis, GitBranch, Shapes } from "lucide-react"
+import { alignBoxes, alignments, snapper, type Guide } from "@/lib/whiteboard/alignment"
+import { NoteTools } from "./sticky"
+import { NodePaint } from "./paint"
 import { InsertMenu,items,ToolRing,type Item,type Point,type Popup,type ToolKey } from "./quick-tools"
 import { ConnectorTools, type Palette as PaletteMenu } from "./connector-tools"
 import { SelectionBar } from "./selection-bar"
@@ -215,6 +218,9 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const [outline,setOutline]=useState<WbNode["shape"]>("rectangle")
   const [panning,setPanning]=useState(false)
   const [connecting,setConnecting]=useState<string|null>(null)
+  const pressedAt=useRef<Point|null>(null)
+  const magnet = useRef<{id:string; origin:Point; offset:Point; snap:ReturnType<typeof snapper>}|null>(null)
+  const [guides,setGuides]=useState<{lines:Guide[];origin:Point}|null>(null)
   const branchDrag=useRef<{id:string;start:Point;positions:Map<string,Point>}|null>(null)
   const hold=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   const heldAt=useRef<Point|null>(null)
@@ -635,6 +641,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     setMenu(null)
     if(k==="media"||k==="image")return addition("media",at)
     if(k==="group"||k==="text"||k==="plain")return add(k,at)
+    // A deliberate insertion point on an empty canvas takes priority over initial fit.
+    if (at && browser && !wb.nodes.length) fittedFor.current=context.whiteboardId
     const spot=at?flow.screenToFlowPosition(at):nextSpot()
     const frame=at?frameAt(spot):undefined
     const board=frame?.frame.board??context.whiteboardId
@@ -642,6 +650,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const title=translate(items[k][0])
     let fields:Partial<WbNode>={kind:"plain",width:240,height:114,title}
     if(k==="mind") fields={...fields,...topicFields(translate("Central topic"))} as Partial<WbNode>
+    else if(k==="note")fields={...fields,title:"",width:238,height:192,note:{paper:"fold"}}
     else if(k==="tag")fields={...fields,width:112,height:38,color:"green",shape:"rounded"}
     else if(k==="template"){
       const value=localStorage.getItem("canvas-block-template")
@@ -666,7 +675,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     nested.modify(board,doc=>nodesMap(doc).set(key,toYMap({...fields,layer:frame?undefined:wb.layer,
       x:spot.x-(frame?.x??0)-Number(fields.width)/2,y:spot.y-(frame?.y??0)-Number(fields.height)/2})))
     if(!frame && (!at||fields.block))bringIntoView(id,{x:spot.x-width/2,y:spot.y-height/2},{width,height},true)
-    if(k==="mind"||k==="tag")focusNew(id,frame?.id)
+    if(k==="mind"||k==="tag"||k==="note")focusNew(id,frame?.id)
     else if(frame){selectOnly([]);nested.select(id)}
     else{nested.clear();selectOnly([key])}
     if(k==="board")void createBoard(key,board,title)
@@ -720,13 +729,14 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       if(n.docId)openObject(id)
       else void createBoard(owner?.original??id,owner?.board??context.whiteboardId,n.title)
     }
+    if(k==="shape"&&n.note)return setPalette("note")
     if(k==="color"||k==="shape"||k==="tag")setPalette(old=>old===k?null:k)
     if(k==="sub"||k==="peer"||k==="parent"||k==="fold")topic(id,k)
   }
   function saveTemplate(n:WbNode){
     const {title,width,height,shape,color,block,tags}=n
     try{
-      localStorage.setItem("canvas-block-template",JSON.stringify({title,width:width??200,height:height??80,shape,color,tags,block:block?.kind==="sync"?undefined:block?.kind==="records"?{...block,rows:[]}:block}))
+      localStorage.setItem("canvas-block-template",JSON.stringify({title,note:n.note,fontSize:n.fontSize,textAlign:n.textAlign,fillHex:n.fillHex,strokeHex:n.strokeHex,fillOpacity:n.fillOpacity,width:width??200,height:height??80,shape,color,tags,block:block?.kind==="sync"?undefined:block?.kind==="records"?{...block,rows:[]}:block}))
       toast.success(translate("Template saved."))
     }catch{toast.error(translate("This browser could not save the changes."))}
   }
@@ -1297,7 +1307,9 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     if (!canEdit || !from || from.data.wb.kind === "group") return
     const place = from.parentId ?? null
     const near = nested.nodes.filter((node) => !node.data.port && node.id !== from.id && (node.parentId ?? null) === place)
-    const size = { width: DEFAULT_SIZE.plain.width!, height: DEFAULT_SIZE.plain.height! }
+    const current=from.data.wb
+    const size = current.note ? {width:boxOf(from).width,height:boxOf(from).height} :
+      { width: DEFAULT_SIZE.plain.width!, height: DEFAULT_SIZE.plain.height! }
     const at = placeNext(boxOf(from), near.map(boxOf), direction, size)
     const sources =
       direction === "right"
@@ -1306,18 +1318,20 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             const source = edge.target === from.id ? near.find((node) => node.id === edge.source) : undefined
             return source ? [source] : []
           })
-    const like = from.data.wb.kind === "plain" ? from.data.wb : ({ color: "default", shape: "rectangle" } as const)
+    const {shape,color,strokeHex,fillHex,fillOpacity,note,textAlign,fontSize}=current
+    const like = current.kind === "plain" ? {shape,color,strokeHex,fillHex,fillOpacity,note,textAlign,fontSize} :
+      ({ color: "default", shape: "rectangle" } as const)
     const owner = nested.child(from.id)
     if (owner) {
       const key=crypto.randomUUID()
       const id=from.id.slice(0,from.id.lastIndexOf("/")+1)+key
       const frame=nested.scene?.frames.get(place ?? "")
       nested.modify(owner.board,doc=>{
-        nodesMap(doc).set(key,toYMap({...size,kind:"plain",shape:like.shape,color:like.color,
+        nodesMap(doc).set(key,toYMap({...size,kind:"plain",...like,
           x:at.x-(frame?.inset.x ?? 0),y:at.y-(frame?.inset.y ?? 0),parentId:from.data.wb.parentId}))
         for (const n of sources) {
           const origin=nested.child(n.id)
-          if (origin?.board===owner.board) edgesMap(doc).set(crypto.randomUUID(),toYMap({source:origin.original,target:key,direction:"forward",shape:preferences.line}))
+          if (origin?.board===owner.board) edgesMap(doc).set(crypto.randomUUID(),toYMap({source:origin.original,target:key,direction: "forward", startStyle: "open", endStyle: "open",shape:preferences.line}))
         }
       })
       selectOnly([])
@@ -1504,6 +1518,9 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           title: preferences.defaultName,
           shape: from.data.wb.shape,
           color: from.data.wb.color,
+          fillHex: from.data.wb.fillHex,
+          fillOpacity: from.data.wb.fillOpacity,
+          strokeHex: from.data.wb.note ? undefined : from.data.wb.strokeHex,
           layer: from.data.wb.layer,
         })
       )
@@ -1512,7 +1529,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
         toYMap({
           source: owner?.original ?? from.id,
           target: id,
-          direction: "forward",
+          direction: "forward", startStyle: "open", endStyle: "open",
           shape: preferences.line,
           layer: from.data.wb.layer,
         })
@@ -1818,6 +1835,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           data-motion={browser ? motion : undefined}
           ariaLabelConfig={ariaLabelConfig}
           onPointerDownCapture={(event) => {
+            pressedAt.current=event.isPrimary && event.button===0 ? {x:event.clientX,y:event.clientY}:null
             animating.current.forEach(a => a.cancel())
             animating.current = []
             // The drag library suppresses click for the rest of the drop
@@ -1840,6 +1858,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           nodeTypes={canvasNodeTypes}
           edgeTypes={edgeTypes}
           onNodesChange={changes=>{
+            const active=magnet.current
+            if(active) changes=changes.map(change=>{
+              if(change.type!=="position"||change.id!==active.id||!change.position||change.dragging===undefined)return change
+              const result=active.snap({x:change.position.x+active.offset.x,y:change.position.y+active.offset.y},flow.getZoom())
+              setGuides(change.dragging&&result.guides.length?{lines:result.guides,origin:active.origin}:null)
+              return {...change,position:result.position}
+            })
             const branch=branchDrag.current
             if(!branch)return nested.nodeChanges(changes)
             const change=changes.find(item=>item.type==="position"&&item.id===branch.id)
@@ -1881,9 +1906,20 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             showRing({x:event.clientX,y:event.clientY})
           }}
           isValidConnection={({ source, target }) => connectionBelongsOnCanvas(source, target) && nested.child(source)?.board === nested.child(target)?.board}
-          onNodeDragStart={(_,n,dragged) => {
+          onNodeDragStart={(event,n,dragged) => {
             adjusting.current=true
             branchDrag.current=null
+            magnet.current=null
+            if(browser && preferences.guides && dragged.length===1 && !n.data.wb.topic){
+              const siblings=displayed.filter(o=>o.id!==n.id && !o.hidden && !o.data.port && !o.data.wb.ink && o.parentId===n.parentId)
+              const origin=n.parentId?flow.getInternalNode(n.parentId)?.internals.positionAbsolute:undefined
+              // XYFlow starts the grab at the first move past the threshold. Restore
+              // that first delta, which can be substantial during quick drags.
+              const press=pressedAt.current, zoom=flow.getZoom()
+              const offset=press&&"clientX" in event ?
+                {x:(event.clientX-press.x)/zoom,y:(event.clientY-press.y)/zoom}:{x:0,y:0}
+              magnet.current={id:n.id,offset,origin:origin??{x:0,y:0},snap:snapper(boxOf(n),siblings.map(boxOf),snapEnabled?GRID:0)}
+            }
             if(!n.data.wb.topic || dragged.length>1)return
             const positions=new Map<string,Point>()
             const children=new Map<string,FlowNode[]>()
@@ -1902,6 +1938,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             branchDrag.current={id:n.id,start:{...n.position},positions}
           }}
           onNodeDragStop={(event, node, dragged) => {
+            magnet.current=null
+            setGuides(null)
             lastDrop.current = performance.now()
             adjusting.current = false
             onNodeDragStop(event, node, dragged)
@@ -1916,7 +1954,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                 setConnecting(null)
               }
             } }}
-          snapToGrid={snapEnabled}
+          snapToGrid={snapEnabled&&(!browser||!preferences.guides||selectedNodes.length>1||!!selectedNodes[0]?.data.wb.topic)}
           snapGrid={[GRID, GRID]}
           onNodeDoubleClick={(event, node) => {
             const target = event.target as Element
@@ -1985,6 +2023,9 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             variant={!browser || preferences.grid === "dots" ? BackgroundVariant.Dots : preferences.grid === "lines" ? BackgroundVariant.Lines : BackgroundVariant.Cross}
             gap={GRID} size={1.5} color="var(--blueline)" bgColor={paper} />}
           {mapOpen && <MiniMap position="bottom-left" className="!ml-14 !h-20 !w-32 sm:!h-30 sm:!w-48" pannable zoomable />}
+          {guides&&<ViewportPortal><svg data-guides="" aria-hidden width="1" height="1" className="pointer-events-none absolute overflow-visible" style={{zIndex:1000,left:guides.origin.x,top:guides.origin.y}}>
+            {guides.lines.map((line,i)=><line key={i} {...line} stroke="#5592ff" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke"/>)}
+          </svg></ViewportPortal>}
           {displayed.some(n=>n.data.wb.summary||n.data.wb.boundary)&&<ViewportPortal>
             {displayed.filter(n=>!n.hidden&&(n.data.wb.summary||n.data.wb.boundary)).map(n=>{
               const members=new Set([nested.child(n.id)?.original??n.id])
@@ -2015,7 +2056,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <Tool iconOnly label={translate("Add connected node")} onClick={()=>drawNext("right",selectedId)}><Plus/></Tool>}
               <i/>
               <Tool iconOnly expanded={palette==="color"} label={translate("Change color")} onClick={()=>chooseTool("color")}><Palette/></Tool>
-              <Tool iconOnly expanded={palette==="shape"} label={translate("Change shape")} onClick={()=>chooseTool("shape")}><Shapes/></Tool>
+              {selectedNodes[0].data.wb.note?<Tool iconOnly expanded={palette==="note"} label={translate("Note style and text")} onClick={()=>setPalette(palette==="note"?null:"note")}><StickyNote/>{translate("Note style")}</Tool>:
+              <Tool iconOnly expanded={palette==="shape"} label={translate("Change shape")} onClick={()=>chooseTool("shape")}><Shapes/></Tool>}
               <Tool iconOnly expanded={palette==="tag"} label={translate("Color tag")} onClick={()=>chooseTool("tag")}><Tag/></Tool>
               <Tool iconOnly label={translate("Attach a file")} onClick={()=>chooseTool("file")}><Paperclip/></Tool>
             </>}
@@ -2027,7 +2069,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             {canEdit&&selectedNodes[0]&&<Tool iconOnly expanded={palette==="more"} label={translate("More actions")} onClick={()=>setPalette(palette==="more"?null:"more")}><Ellipsis/></Tool>}
           {selectedNodes[0]&&palette&&canEdit&&
              <div data-selection-popup={palette} data-whiteboard-menu="" role="group" className="nowheel" onClick={event=>{
-               if(palette!=="tag"&&(event.target as HTMLElement).closest("button"))setPalette(null)
+               if(palette!=="tag"&&palette!=="color"&&palette!=="note"&&(event.target as HTMLElement).closest("button"))setPalette(null)
              }}>
              {palette==="tag"?<form onSubmit={event=>{
                event.preventDefault()
@@ -2037,9 +2079,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
              }}>
                <input autoFocus name="tag" maxLength={80} aria-label={translate("Tag name")} placeholder={translate("Tag name")}/>
                <button type="submit" aria-label={translate("Done")}><Check size={16}/></button>
-             </form>:palette==="color"?<div className="swatches">{Object.entries(COLORS).map(([key,c])=>
-               <button type="button" key={key} title={translate(c.label)} aria-label={translate(c.label)} aria-pressed={selectedNodes[0].data.wb.color===key}
-                 onClick={()=>nested.patchNode(selectedId,{color:key as ColorKey})}><span style={{background:c.stroke}}/></button>)}</div>
+             </form>:palette==="color"?<NodePaint node={selectedNodes[0].data.wb} onChange={patch=>nested.patchNode(selectedId,patch)}/>
+              :palette==="note"&&selectedNodes[0].data.wb.note?<NoteTools node={selectedNodes[0].data.wb} onChange={patch=>nested.patchNode(selectedId,patch)}/>
               :palette==="shape"?NODE_SHAPES.map(shape=>{
                 const icon=shapeGeometry(shape,{x:2,y:2,width:34,height:22})
                 return <button type="button" key={shape} aria-label={translate(SHAPE_LABELS[shape])} title={translate(SHAPE_LABELS[shape])}
@@ -2118,6 +2159,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                 <Button size="sm" variant="ghost" aria-expanded={toolsOpen} onClick={()=>{setToolsOpen(!toolsOpen);setLayersOpen(false)}}>{translate("Layout")}</Button>
                 {toolsOpen && <section className="absolute bottom-11 right-0 max-h-[min(60dvh,28rem)] w-72 max-w-[90vw] overflow-y-auto rounded-lg border border-rule bg-sheet p-3 text-sm shadow-md">
                   <p className="mb-2 font-medium">{translate(selectedNodes.length>1?"Arrange selection":"Arrange current canvas")}</p>
+                  {selectedNodes.length>1&&selectedNodes.every(n=>n.parentId===selectedNodes[0].parentId && !n.data.port && n.draggable!==false)&&
+                    <div className="mb-3 grid grid-cols-3 gap-1 border-b border-rule pb-3">{alignments.map(method=>
+                      <Button key={method} size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal px-1 text-xs" onClick={()=>{
+                        const positions=alignBoxes(selectedNodes.map(boxOf),method)
+                        nested.nodeChanges(selectedNodes.map((n,i)=>({id:n.id,type:"position",position:positions[i],dragging:false})))
+                        setToolsOpen(false)
+                      }}>{translate(method)}</Button>)}</div>}
                   <div className="grid grid-cols-3 gap-1">{layouts.filter(k=>k!=="Mind map").map(k=><Button key={k} variant="outline" size="sm" onClick={()=>applyLayout(k)}>{translate(k)}</Button>)}</div>
                   <label className="my-3 flex justify-between">{translate("Trace connections")}
                     <select value={trace} onChange={e=>setTrace(e.target.value as typeof trace)} className="bg-sheet">

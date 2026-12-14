@@ -117,27 +117,29 @@ export function WhiteboardEdge({
   })
 
   const uid=useId().replace(/[^a-zA-Z0-9_-]/g,"")
-  const color=!wb || wb.color==="default"?"var(--graphite)":COLORS[wb.color].stroke
+  const color=wb?.strokeHex ?? (!wb || wb.color==="default"?"var(--graphite)":COLORS[wb.color].stroke)
   const thickness=wb?.lineWidth??1.5
   const doubled=wb?.stroke==="double"
   const gap=Math.max(2,thickness)
   const bounds=doubled?lineMaskBox(curve?.controls ?? [from,...(route?.length?route:auto??[]),to]):null
   const size=(wb?.arrowSize??14)*Math.max(1,thickness/3)
   const styleFor=(side:"start"|"end")=>wb?.[side==="start"?"startStyle":"endStyle"]??"triangle"
-  const markerSpace=useStore(s=>selected?4.5/s.transform[2]:0)
-  const custom=!!(selected||wb?.startStyle||wb?.endStyle||wb?.lineWidth||doubled)
+  // Keep the same marker, tip and tangent while selecting and reconnecting.
+  // Plain legacy arrows can keep React Flow's shared marker even when selected.
+  const custom=!!(wb?.startStyle||wb?.endStyle||wb?.lineWidth||wb?.strokeHex||doubled)
   const endpoint=(side:"start"|"end")=>{
-    const enabled=side==="start"?markerStart:markerEnd
-    return enabled&&custom?"url(#"+uid+side+")":enabled
+    const shared=side==="start"?markerStart:markerEnd
+    return custom&&shared?"url(#"+uid+side+")":shared
   }
   return (
     <>
       {custom&&<defs>
         {(["start","end"] as const).map(side=>{
+          if(!(side==="start"?markerStart:markerEnd))return null
           const type=styleFor(side)
           return <marker key={side} id={uid+side} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
-            viewBox="-13 -7 14 14" refX={markerSpace*14/size} refY="0" markerWidth={size} markerHeight={size}>
-            <path d={capPaths[type]} fill={type==="bar"||type==="open"?"none":color} stroke={color} strokeWidth="1.5" strokeLinejoin="round"/>
+            viewBox="-13 -7 14 14" refX="0" refY="0" markerWidth={size} markerHeight={size}>
+            <path d={capPaths[type]} fill={type==="bar"||type==="open"?"none":color} stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
           </marker>
         })}
         {bounds&&<mask id={uid+"rails"} maskUnits="userSpaceOnUse" {...bounds}>

@@ -538,3 +538,17 @@ describe("link cards", () => {
     expect(svg).not.toContain("<image")
   })
 })
+
+it("exports independent paint, checklist formatting and diagonal open tips as XML",()=>{
+  const svg=render([
+    node({id:"a",title:"☑ A & B",note:{paper:"list",bold:true},fillHex:"#ffddee",strokeHex:"#334411",width:238,height:192}),
+    node({id:"b",x:600,y:210,fillHex:"#eeddff",fillOpacity:0,strokeHex:"#334422"})
+  ],[edge({id:"line",source:"a",target:"b",shape:"straight",endStyle:"open",strokeHex:"#315577"})])
+  const xml=parse(svg)
+  expect(xml.textContent).toContain("☑")
+  expect(xml.textContent).toContain("A & B")
+  expect(svg).toContain('fill="#eeddff" fill-opacity="0" stroke="#334422"')
+  expect(svg).toContain('fill="#ffddee"')
+  expect(svg).toContain('stroke="#315577"')
+  expect(svg).toMatch(/rotate\([1-9]\d?\.\d+\)/)
+})

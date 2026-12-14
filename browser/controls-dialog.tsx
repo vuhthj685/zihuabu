@@ -64,6 +64,7 @@ export function SettingsDialog({ open, onOpen, commands }: { open: boolean; onOp
       <label className={row}>{t("Canvas background")} <select value={values.background} className={select} onChange={(event) => setPreferences({ background: event.target.value as typeof values.background })}>
         <option value="paper">{t("Default")}</option><option value="neutral">{t("Neutral")}</option><option value="warm">{t("Warm")}</option>
       </select></label>
+      <label className={row}>{t("Snap to objects")} <input type="checkbox" checked={values.guides} onChange={(event) => setPreferences({ guides: event.target.checked })} /></label>
       <label className={row}>{t("Snap to grid")} <input type="checkbox" checked={values.snap} onChange={(event) => setPreferences({ snap: event.target.checked })} /></label>
       <label className={row}>{t("Show inputs and outputs")} <input type="checkbox" checked={values.showPorts} onChange={(event) => setPreferences({ showPorts: event.target.checked })} /></label>
       <label className={row}>{t("Drawing tools")} <select value={values.toolStyle} className={select} onChange={(event) => setPreferences({ toolStyle: event.target.value as typeof values.toolStyle })}>

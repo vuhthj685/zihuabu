@@ -350,7 +350,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
             fixedSides: Boolean(connection.sourceHandle || connection.targetHandle),
             shape,
             stroke: "solid",
-            direction: "forward",
+            direction: "forward", startStyle: "open", endStyle: "open",
             color: "default",
           })
         )
@@ -392,14 +392,14 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   const addLinkedNode = useCallback(
     (
       box: { x: number; y: number; width: number; height: number; parentId: string | null },
-      like: Pick<WbNode, "color" | "shape">,
+      like: Pick<WbNode, "color" | "shape" | "note" | "fillHex" | "strokeHex" | "fillOpacity" | "textAlign" | "fontSize">,
       from: ({ id: string } & Box)[]
     ) => {
       const id = crypto.randomUUID()
       transactAsOneStep(() => {
         yNodes.set(
           id,
-          toYMap({ kind: "plain", ...box, title: "", description: "", color: like.color, shape: like.shape })
+          toYMap({ kind: "plain", ...box, title: "", description: "", ...like })
         )
         for (const source of from)
           yEdges.set(
@@ -410,7 +410,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
               ...edgeSides(source, box),
               shape: "spline",
               stroke: "solid",
-              direction: "forward",
+              direction: "forward", startStyle: "open", endStyle: "open",
               color: "default",
             })
           )

@@ -98,7 +98,9 @@ function place(bar: HTMLElement, id?: string, edge?: FlowEdge) {
   const preferredRoom = (pos.y < middle.y ? pos.y : height - pos.y - h) - 18
   const limit =
     preferredRoom >= 111 && (sideSpace < mw || preferredRoom >= 165) ? preferredRoom : Math.max(pos.y, height - pos.y - h) - 18
-  popup.style.maxHeight = Math.min(320, Math.max(72, limit)) + "px"
+  const noteMenu = popup.dataset.selectionPopup === "note"
+  const beside = sideSpace >= mw && (noteMenu || popup.dataset.selectionPopup === "color" || popup.dataset.selectionPopup === "ink")
+  popup.style.maxHeight = Math.min(noteMenu ? 390 : 320, Math.max(72, beside ? height - 22 : limit)) + "px"
   const mh = popup.offsetHeight
   const cx = t.x + t.width / 2 - mw / 2,
     cy = t.y + t.height / 2 - mh / 2
@@ -111,7 +113,11 @@ function place(bar: HTMLElement, id?: string, edge?: FlowEdge) {
   const facingSide = side[0]
   const aligned = [pop(facingSide.x, pos.y + h - mh), pop(facingSide.x, pos.y)]
   const vertical = options.flatMap((o) => [o, { ...o, x: t.x + t.width - mw }, { ...o, x: t.x }])
-  const candidates = [...vertical, facingSide, ...aligned, side[1]]
+  const besideNode = beside && id ? [
+    pop(Math.min(pos.x, rect.x) - mw - 10, cy),
+    pop(Math.max(pos.x + w, rect.x + rect.width) + 10, cy),
+  ] : []
+  const candidates = [...vertical, facingSide, ...aligned, side[1], ...besideNode]
   const clear = candidates.filter((item) => !overlaps(fit(item), pos))
   const target = best(clear.length ? clear : candidates, true)
   popup.style.left = Math.round(target.x - pos.x) + "px"

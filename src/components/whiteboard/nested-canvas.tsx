@@ -581,7 +581,7 @@ export function useNestedCanvas(
       const fields = { ...c, source: a.original, target: b.original, fixedSides: Boolean(c.sourceHandle || c.targetHandle) }
       const e = replace && edgesMap(doc).get(child(replace)!.original)
       if (e) patchYMap(e, fields)
-      else edgesMap(doc).set(crypto.randomUUID(), toYMap({ ...fields, shape, direction: "forward" }))
+      else edgesMap(doc).set(crypto.randomUUID(), toYMap({ ...fields, shape, direction: "forward", startStyle: "open", endStyle: "open" }))
     })
     return true
   }

@@ -1,4 +1,5 @@
 import * as Y from "yjs"
+import { noteSchema, type Note } from "./sticky"
 import { readExtras, type Block } from "./content"
 import { browserEdition } from "@/lib/edition"
 
@@ -26,6 +27,10 @@ export type DocType = "text" | "whiteboard"
 export type WbNode = {
   id: string
   kind: NodeKind
+  note?: Note
+  fillHex?: string
+  fillOpacity?: number
+  strokeHex?: string
   x: number
   y: number
   width: number | null
@@ -113,6 +118,7 @@ export type WbEdge = {
   startStyle?: EndStyle
   endStyle?: EndStyle
   lineWidth?: number
+  strokeHex?: string
   lineOpacity?: number
   shape: EdgeShape
   stroke: EdgeStroke
@@ -206,6 +212,15 @@ const numberOrNull = (map: Y.Map<unknown>, key: string) => {
 }
 
 
+export function validHex(value: unknown): value is string {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+}
+
+function readColor(map: Y.Map<unknown>, key: "fillHex" | "strokeHex") {
+  const value = map.get(key)
+  return validHex(value) ? { [key]: value } : {}
+}
+
 // Reads are defensive: the document is shared, so another client (or a
 // future version) may have written something unexpected.
 export function readNode(id: string, map: Y.Map<unknown>): WbNode {
@@ -225,6 +240,7 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     width: numberOrNull(map, "width"),
     height: numberOrNull(map, "height"),
     parentId: textOrNull(map, "parentId"),
+    ...(map.has("note") ? { note: noteSchema.safeParse(map.get("note")).data } : {}),
     ...(browserEdition ? readExtras(key=>map.get(key)) : {}),
     ...(numberOrNull(map, "expandedWidth") ? { expandedWidth: Math.min(16000, number(map,"expandedWidth",320)) } : {}),
     ...(numberOrNull(map, "expandedHeight") ? { expandedHeight: Math.min(16000, number(map,"expandedHeight",168)) } : {}),
@@ -242,6 +258,9 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     title: text(map, "title"),
     ...(attachments.length? {attachments}:{}),
     description: text(map, "description"),
+    ...readColor(map, "strokeHex"),
+    ...readColor(map, "fillHex"),
+    ...(map.has("fillOpacity") ? { fillOpacity: Math.min(1, Math.max(0, number(map, "fillOpacity", 1))) } : {}),
     color: pick(map, "color", COLOR_KEYS, "default"),
     docId: textOrNull(map, "docId"),
     docType: textOrNull(map, "docId")
@@ -308,6 +327,7 @@ export function readEdge(id: string, map: Y.Map<unknown>): WbEdge {
     ...(map.has("startStyle") ? {startStyle:pick(map,"startStyle",ENDS,"triangle")} : {}),
     ...(map.has("endStyle") ? {endStyle:pick(map,"endStyle",ENDS,"triangle")} : {}),
     ...(map.has("lineWidth") ? {lineWidth: Math.min(6,Math.max(1,number(map,"lineWidth",1.5)))} : {}),
+    ...readColor(map, "strokeHex"),
     ...(map.has("lineOpacity") ? {lineOpacity: Math.min(1,Math.max(.15,number(map,"lineOpacity",1)))} : {}),
     direction: pick(map, "direction", ["none", "forward", "reverse", "both"] as const, "forward"),
     color: pick(map, "color", COLOR_KEYS, "default"),

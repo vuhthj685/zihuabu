@@ -19,7 +19,7 @@ export function InkNode({ data, selected }: NodeProps<FlowNode>) {
     data-ink-node="" aria-hidden>
     <polyline data-ink-hit="" points={ink?.join(" ")} fill="none" stroke="transparent" strokeWidth={14}
       strokeLinecap="round" vectorEffect="non-scaling-stroke" pointerEvents="none"/>
-    <polyline points={ink?.join(" ")} fill="none" stroke={color === "default" ? "var(--ink)" : COLORS[color].stroke}
+    <polyline points={ink?.join(" ")} fill="none" stroke={data.wb.strokeHex ?? (color === "default" ? "var(--ink)" : COLORS[color].stroke)}
       strokeWidth={penWidth ?? 3} strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 }

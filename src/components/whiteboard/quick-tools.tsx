@@ -1,6 +1,7 @@
 "use client"
 import { useEffect, useRef, useState } from "react"
 import {
+  StickyNote,
   ArrowUpRight,
   Box,
   CalendarDays,
@@ -44,6 +45,7 @@ import { useTranslations } from "@/lib/i18n/client"
 export const items = {
   plain: ["Box", Box],
   text: ["Text", Type],
+  note: ["Sticky note", StickyNote],
   group: ["Group", Columns2],
   mind: ["Mind map", GitBranch],
   tag: ["Color tag", Tag],

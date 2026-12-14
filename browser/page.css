@@ -89,7 +89,7 @@
 .react-flow .canvas-port[data-occupied]:hover { opacity:1 !important; }
 .react-flow:has(.react-flow__edge.selected) .canvas-port[data-occupied]:not(.connectingto,.valid) { pointer-events:none !important; }
 .react-flow:has([data-drawing="eraser"]) [data-ink-hit] { pointer-events: stroke; }
-.react-flow .edge-end { fill: var(--sheet); stroke: #4079fb; stroke-width: 1.7px; vector-effect: non-scaling-stroke; pointer-events: none; r: calc(3.5px * var(--port-scale,1)); }
+.react-flow .edge-end { fill: none; opacity:0; stroke: #4079fb; stroke-width: 1.7px; vector-effect: non-scaling-stroke; pointer-events: none; r: calc(3.5px * var(--port-scale,1)); }
 .react-flow .edge-joint { transform: translate(-50%, -50%) scale(var(--port-scale,1)) !important; }
 .react-flow .edge-joint::after { content:""; position:absolute; inset:-7px; }
 .react-flow .edge-joint:hover { box-shadow: 0 0 0 4px rgb(51 112 255 / .16); }
@@ -169,13 +169,11 @@
 [data-selection-popup] hr {border-color:var(--rule);margin:5px}
 [data-selection-popup] strong {font-size:12px;color:var(--graphite);font-weight:500;display:block;margin:8px 5px 5px;}
 [data-selection-popup] strong:first-child {margin-top:2px}
-[data-selection-popup="shape"], .swatches {display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
+[data-selection-popup="shape"] {display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
 [data-selection-popup="shape"] > button {height:39px;justify-content:center}
 [data-selection-popup="ink"], [data-selection-popup="path"] {width:226px;padding:9px}
-[data-selection-popup="color"] {min-width:0;width:136px;padding:8px}
+[data-selection-popup="color"] {min-width:0;width:252px;padding:9px}
 
-.swatches button span {width:20px;height:20px;border-radius:50%;border:1px solid rgb(80 85 100 / .10)}
-.swatches button[aria-pressed="true"] span {box-shadow:0 0 0 2px var(--sheet),0 0 0 3.5px #3370ff}
 [data-selection-popup] .line-grid {display:flex;gap:3px}
 [data-selection-popup] .line-grid button {flex:1;min-width:0;padding:0 2px}
 [data-selection-popup] form {display:flex;gap:4px}
@@ -191,15 +189,17 @@
 [data-selection-popup="tips"][data-compact] button {font-size:0; gap:0; justify-content:center; padding:0;}
 [data-selection-popup="tips"][data-compact] button > svg:nth-of-type(2) {display:none}
 
-.react-flow__node.selected [data-shape="rectangle"] {stroke: #4985ff;stroke-width:1.4;vector-effect:non-scaling-stroke}
-.react-flow__node.selected [data-shape="rectangle"] ~ .shape-selection {display:none}
 [data-selection-tools] button:disabled {opacity:.45;cursor:default}
 
 [data-selection-popup="ink"] {width:252px;}
-[data-selection-popup="ink"] .swatches {grid-template-columns:repeat(9,minmax(0,1fr));gap:1px}
-[data-selection-popup="ink"] .swatches button {min-width:0;padding:0;}
-[data-selection-popup="ink"] .swatches span {width:17px;height:17px}
 [data-selection-popup] {scrollbar-width:thin}
 
 /* Let the pointer pass through the toolbar while shaping an arc. */
 .react-flow:has([data-bending]) [data-selection-tools] { display:none; }
+
+.react-flow .react-flow__edge:has(.react-flow__edgeupdater:hover) .edge-end { opacity:1 }
+
+[data-selection-popup="note"] {width:248px;padding:9px}
+[data-note-tools] button {display:flex;gap:4px;align-items:center;justify-content:center;border-radius:5px;min-width:28px;min-height:27px;cursor:pointer}
+[data-note-tools] button[aria-pressed=true] {background:#397aff18;color:#3370ff}
+[data-paper] .note-editor {font:inherit;text-align:inherit;color:inherit;text-decoration:inherit;min-height:1.45em;flex-shrink:0}

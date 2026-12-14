@@ -6,7 +6,8 @@ import { visibleInLayers, type Layer } from "./layers"
 import type { ProjectSource } from "@/lib/github/source"
 
 import { codeLinkOf, parseCodeUrl } from "./code-link"
-import { COLORS } from "./colors"
+import { COLORS, paperInk } from "./colors"
+import { paperArt, noteLayout } from "./sticky"
 import { iconNode } from "./icons"
 import { MAX_NODE_SIDE } from "./limits"
 import { DEFAULT_SIZE, linkPictureHeight, singleEmoji, type ColorKey, type WbEdge, type WbNode } from "./schema"
@@ -402,11 +403,35 @@ const badgeCount = (node: WbNode) =>
 // A text node and a group wear them on the top right corner of their box.
 const boxCorner = (box: Box): Point => ({ x: box.x + box.width, y: box.y })
 
+function drawSticky(node: WbNode, box: Box) {
+  const { x, y, width, height } = box
+  const note = node.note!
+  const layout = noteLayout(node, width, height)
+  const art = paperArt(note.paper, width, height, node.fillHex).map(({ d, fill, stroke, opacity }) =>
+    `<path d="${d}" fill="${fill}" opacity="${opacity}"${stroke ? ` stroke="${stroke}"` : ""}/>`
+  ).join("")
+  // Static images cannot scroll. Fit overflow on export without changing the editable note.
+  const size = Math.min(layout.size, layout.height / (layout.rows.length * 1.45))
+  const anchor = { left: "start", center: "middle", right: "end" }[layout.align]
+  const left = layout.left + (layout.list ? 1.45 * size : 0)
+  const tx = left + (width-layout.left-left) * {left:0,center:0.5,right:1}[layout.align]
+  const words = layout.rows.map(({ text, done, first }, i) => {
+    const ty = n(layout.top + layout.inset + size * (1.45 * i + 1.05))
+    const check = layout.list && first ? `<text x="${n(layout.left)}" y="${ty}">${done ? "☑" : "☐"}</text>` : ""
+    const decoration = done ? "line-through" : layout.decoration
+    return check + `<text x="${n(tx)}" y="${ty}" text-anchor="${anchor}" text-decoration="${decoration}">${escapeXml(text)}</text>`
+  }).join("")
+  const ink = node.strokeHex ?? paperInk(node.fillHex,node.fillOpacity) ?? "#3c3831"
+  return `<g transform="translate(${n(x)} ${n(y)})"><g opacity="${node.fillOpacity ?? 1}">${art}</g>` +
+    `<g fill="${ink}" font-size="${size}" font-family="${escapeXml(layout.family)}" font-weight="${note.bold ? 700 : 400}" font-style="${note.italic ? "italic" : "normal"}">${words}</g></g>`
+}
+
 function plainNode(placed: Placed, palette: Palette) {
   const { node, box } = placed
+  if (node.note) return drawSticky(node, box)
   const tinted = node.color !== "default"
-  const stroke = tinted ? COLORS[node.color].stroke : mix(palette.ink, 55, palette.sheet)
-  const fill = tinted ? mix(COLORS[node.color].stroke, 9, palette.sheet) : palette.sheet
+  const stroke = node.strokeHex ?? (tinted ? COLORS[node.color].stroke : mix(palette.ink, 55, palette.sheet))
+  const fill = node.fillHex ?? (tinted ? mix(COLORS[node.color].stroke, 9, palette.sheet) : palette.sheet)
   const geometry = shapeGeometry(node.shape, box)
   const area = geometry.text
 
@@ -445,14 +470,14 @@ function plainNode(placed: Placed, palette: Palette) {
 
   return (
     stack +
-    `<path d="${geometry.outline}" fill="${fill}" stroke="${stroke}" stroke-linejoin="round"/>` +
+    `<path d="${geometry.outline}" fill="${fill}"${node.fillOpacity===undefined?"":` fill-opacity="${node.fillOpacity}"`} stroke="${stroke}" stroke-linejoin="round"/>` +
     (geometry.detail ? `<path d="${geometry.detail}" fill="none" stroke="${stroke}"/>` : "") +
     textLines(lines, {
       x: textX,
       top,
       lineHeight,
       fontSize,
-      attributes: `text-anchor="${anchor}" font-weight="${weight}" fill="${palette.ink}"${style}`,
+      attributes: `text-anchor="${anchor}" font-weight="${weight}" fill="${paperInk(node.fillHex,node.fillOpacity)??palette.ink}"${style}`,
     }) +
     (path
       ? textLines([path], {
@@ -477,7 +502,7 @@ function textNode(placed: Placed, palette: Palette) {
       x,
       top,
       ...HEADING,
-      attributes: `font-weight="600" fill="${wordColor(node.color, palette.ink, palette)}"`,
+      attributes: `font-weight="600" fill="${node.strokeHex ?? wordColor(node.color, palette.ink, palette)}"`,
     }) +
     textLines(text.body, {
       x,
@@ -577,7 +602,7 @@ function groupNode(placed: Placed, palette: Palette) {
   const { node, box } = placed
   const tinted = node.color !== "default"
   const pencil = tinted ? COLORS[node.color].stroke : ""
-  const border = tinted ? mix(pencil, 60, palette.sheet) : palette.rule
+  const border = node.strokeHex ?? (tinted ? mix(pencil, 60, palette.sheet) : palette.rule)
 
   let tab = ""
   if (node.title) {
@@ -693,12 +718,15 @@ function stepRoute(from: Point, fromSide: Side, to: Point, toSide: Side): Route 
 // A closed arrowhead with its tip on the node's side, pointing in. Drawn as
 // a shape, not an SVG marker: not every image renderer turns markers to
 // follow the line.
-function arrowhead(tip: Point, side: Side, color: string, size = 14, style?:WbEdge["startStyle"]) {
+function arrowhead(tip: Point, side: Side, color: string, size = 14, style?:WbEdge["startStyle"], previous?: Point) {
+  const dx = previous ? tip.x - previous.x : 0
+  const dy = previous ? tip.y - previous.y : 0
+  const length = Math.hypot(dx, dy)
   if(style) {
-    const angle={left:0,right:180,top:90,bottom:-90}[side]
-    return `<path transform="translate(${n(tip.x)} ${n(tip.y)}) rotate(${angle}) scale(${n(size/14)})" d="${capPaths[style]}" fill="${style==="bar"||style==="open"?"none":color}" stroke="${color}" stroke-width="1.5" stroke-linejoin="round"/>`
+    const angle = length ? Math.atan2(dy, dx) * 180 / Math.PI : {left:0,right:180,top:90,bottom:-90}[side]
+    return `<path transform="translate(${n(tip.x)} ${n(tip.y)}) rotate(${angle}) scale(${n(size/14)})" d="${capPaths[style]}" fill="${style==="bar"||style==="open"?"none":color}" stroke="${color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`
   }
-  const out = NORMALS[side]
+  const out = length ? { x: -dx / length, y: -dy / length } : NORMALS[side]
   const scale = size / 14
   const across = { x: -out.y, y: out.x }
   const corner = (sign: number) =>
@@ -717,8 +745,13 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
 
   // As the canvas draws it (sides.ts).
   const { sourceHandle: fromSide, targetHandle: toSide } = sidesOf(edge, source.box, target.box)
-  const from = sidePoint(source, fromSide)
-  const to = sidePoint(target, toSide)
+  const port = (item:Placed,side:Side) => {
+    const pt=sidePoint(item,side)
+    const gap=edge.startStyle==="open"||edge.endStyle==="open"?5:0
+    return {x:pt.x+NORMALS[side].x*gap,y:pt.y+NORMALS[side].y*gap}
+  }
+  const from = port(source, fromSide)
+  const to = port(target, toSide)
   const walls = [...placed.values()].filter(({ node }) => node.id !== source.node.id && node.id !== target.node.id && node.kind !== "group").map(({ box }) => box)
   const auto = edge.shape === "step" && (walls.length || lane) && !edge.points?.length ? orthogonalPoints(from, fromSide, to, toSide, walls, lane) : null
   const curve = edge.shape === "spline" ? splineRoute(from, fromSide, to, toSide, edge.points) : null
@@ -726,7 +759,7 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
     : edge.shape === "straight" ? polyline([from, to]) : stepRoute(from, fromSide, to, toSide))
 
   // Default edges are graphite, quieter than the nodes they join.
-  const color = edge.color === "default" ? palette.graphite : COLORS[edge.color].stroke
+  const color = edge.strokeHex ?? (edge.color === "default" ? palette.graphite : COLORS[edge.color].stroke)
   const dotted = edge.stroke === "dotted" ? ' stroke-dasharray="2 6" stroke-linecap="round"' : edge.stroke === "dashed" ? ' stroke-dasharray="8 5"' : ""
   const width=edge.lineWidth??1.5, gap=Math.max(2,width)
   const double=edge.stroke==="double"
@@ -737,10 +770,11 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
     const attrs=`x="${x}" y="${y}" width="${w}" height="${h}"`
     mask=`<defs><mask id="rail${index}" maskUnits="userSpaceOnUse" ${attrs}><rect ${attrs} fill="white"/><path d="${route.path}" stroke="black" stroke-width="${gap}" fill="none" stroke-linejoin="round"/></mask></defs>`
   }
+  const legs = curve ? undefined : edge.points?.length ? [from, ...edge.points, to] : auto ?? (edge.shape === "straight" ? [from, to] : undefined)
   const line = `<g opacity="${edge.lineOpacity??1}">`+mask+
     `<path d="${route.path}" fill="none" stroke="${color}" stroke-width="${double?2*width+gap:width}" stroke-linejoin="round"${double?` mask="url(#rail${index})"`:""}${dotted}/>` +
-    (edge.direction === "forward" || edge.direction === "both" ? arrowhead(to, toSide, color, size,edge.endStyle??(double?"triangle":undefined)) : "") +
-    (edge.direction === "reverse" || edge.direction === "both" ? arrowhead(from, fromSide, color, size,edge.startStyle??(double?"triangle":undefined)) : "")+"</g>"
+    (edge.direction === "forward" || edge.direction === "both" ? arrowhead(to, toSide, color, size,edge.endStyle??(double?"triangle":undefined),legs?.at(-2)) : "") +
+    (edge.direction === "reverse" || edge.direction === "both" ? arrowhead(from, fromSide, color, size,edge.startStyle??(double?"triangle":undefined),legs?.at(1)) : "")+"</g>"
 
   // The label, the code mark and the document mark share the middle of the
   // line, side by side, as they do on the canvas. Inside the label: the icon, the emoji,
@@ -936,7 +970,7 @@ export function renderWhiteboardSvg({
     const { node, box } = placed
     if (revealed && !revealed.has(node.id) && node.kind !== "group") return ""
     const ink = node.ink
-    const drawing = ink ? `<polyline points="${ink.join(" ")}" transform="translate(${n(box.x)} ${n(box.y)})" fill="none" stroke="${node.color === "default" ? palette.ink : COLORS[node.color].stroke}" stroke-width="${n(node.penWidth ?? 3)}" stroke-linecap="round" stroke-linejoin="round"/>`
+    const drawing = ink ? `<polyline points="${ink.join(" ")}" transform="translate(${n(box.x)} ${n(box.y)})" fill="none" stroke="${node.strokeHex ?? (node.color === "default" ? palette.ink : COLORS[node.color].stroke)}" stroke-width="${n(node.penWidth ?? 3)}" stroke-linecap="round" stroke-linejoin="round"/>`
       : node.kind === "media" ? mediaNode(placed, palette, mediaUrls) : draw[node.kind](placed, palette)
     const changed = node.rotation ? `<g transform="rotate(${n(node.rotation)} ${n(box.x + box.width / 2)} ${n(box.y + box.height / 2)})">${drawing}</g>` : drawing
     return highlight && node.id !== highlight ? `<g opacity=".24">${changed}</g>` : changed

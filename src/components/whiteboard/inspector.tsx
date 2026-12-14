@@ -21,14 +21,14 @@ import { toast } from "sonner"
 import { attachmentFormat, ATTACHMENT_MAX_BYTES, mediaPath, mediaHref } from "@/lib/whiteboard/media"
 import { useMediaUrl } from "@/lib/whiteboard/media-urls"
 import {
-  COLOR_KEYS,
   ENDS,
-  COLORS,
-  type ColorKey,
   type OpenMode,
   type WbEdge,
   type WbNode,
 } from "@/lib/whiteboard/schema"
+import { NoteTools } from "./sticky"
+import { maxNote } from "@/lib/whiteboard/sticky"
+import { NodePaint, EdgePaint } from "./paint"
 import { MAX_ALT, MAX_BODY_TEXT, MAX_LABEL, MAX_TITLE, reshape } from "@/lib/whiteboard/limits"
 import type { NodeShape } from "@/lib/whiteboard/shapes"
 import { nodeLabel } from "@/lib/whiteboard/use-whiteboard"
@@ -221,6 +221,7 @@ function NameField({
       />
     )
   const { node } = selection
+  if(node.note)return <Textarea id="wb-title" aria-label={translate("Sticky note")} value={node.title} className={field} maxLength={maxNote} onChange={e=>onNodeChange({title:e.target.value})}/>
   return (
     <Input
       id="wb-title"
@@ -294,7 +295,7 @@ function NodeStyle({
           onChange={(codeUrl) => onChange({ codeUrl })}
         />
       )}
-      {(node.kind === "plain" || node.kind === "text") && !node.ink && !node.id.startsWith("pin:") && <>
+      {node.note?<NoteTools node={node} onChange={onChange}/>:(node.kind === "plain" || node.kind === "text") && !node.ink && !node.id.startsWith("pin:") && <>
         <label className="flex items-center justify-between gap-2 text-xs">{t("Font size")}
           <input type="number" min={8} max={64} value={node.fontSize ?? (node.kind === "text" ? 18 : 13)}
             className="w-20 rounded border border-rule bg-sheet px-2 py-1"
@@ -322,9 +323,9 @@ function NodeStyle({
       <label className="flex items-center justify-between gap-2 text-xs">{t("Skip in presentation")}
         <input type="checkbox" checked={Boolean(node.skipInPresentation)} onChange={(event) => onChange({ skipInPresentation: event.target.checked })} />
       </label>
-      {node.kind === "plain" && <ShapeField value={node.shape} onChange={changeShape} />}
+      {node.kind === "plain" && !node.note && <ShapeField value={node.shape} onChange={changeShape} />}
       {node.kind !== "media" && node.kind !== "link" && (
-        <ColorField value={node.color} onChange={(color) => onChange({ color })} />
+        <NodePaint key={node.id} node={node} onChange={onChange} />
       )}
       <IconField value={node.icon} onChange={(icon) => onChange({ icon })} />
       <EmojiField value={node.emoji} onChange={(emoji) => onChange({ emoji })} />
@@ -428,7 +429,7 @@ function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial
           onClick={() => onChange({ points: [], fixedSides: false })}>{translate("Reset routing")}</Button>
         <Button variant="outline" size="sm" onClick={() => onChange({ fixedSides: !edge.fixedSides })}>{translate(edge.fixedSides ? "Use automatic endpoints" : "Fix endpoints")}</Button>
       </div>
-      <ColorField value={edge.color} onChange={(color) => onChange({ color })} />
+      <EdgePaint key={edge.id} edge={edge} onChange={onChange} />
       <IconField value={edge.icon} onChange={(icon) => onChange({ icon })} />
       <EmojiField value={edge.emoji} onChange={(emoji) => onChange({ emoji })} />
     </>
@@ -852,36 +853,6 @@ function Choice<T extends string>({
           </ToggleGroupItem>
         ))}
       </ToggleGroup>
-    </div>
-  )
-}
-
-function ColorField({ value, onChange }: { value: ColorKey; onChange: (color: ColorKey) => void }) {
-  const translate = useTranslations()
-
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label className="text-xs text-graphite">
-        {translate("Color") + " "}<span className="text-ink">{translate(COLORS[value].label)}</span>
-      </Label>
-      <div role="radiogroup" aria-label={translate("Color")} className="flex flex-wrap gap-1.5">
-        {COLOR_KEYS.map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="radio"
-            aria-checked={value === key}
-            aria-label={translate(COLORS[key].label)}
-            title={translate(COLORS[key].label)}
-            onClick={() => onChange(key)}
-            className={cn(
-              "size-7 rounded-md border outline-none transition-transform hover:scale-110 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:hover:scale-100",
-              value === key && "ring-2 ring-cobalt ring-offset-2 ring-offset-sheet"
-            )}
-            style={{ borderColor: COLORS[key].stroke, backgroundColor: COLORS[key].fill }}
-          />
-        ))}
-      </div>
     </div>
   )
 }

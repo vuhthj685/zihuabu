@@ -26,3 +26,10 @@ export const COLORS: Record<ColorKey, { label: string; stroke: string; fill: str
   purple: pencil("purple", "Purple", "#8e4ec6"),
   pink: pencil("pink", "Pink", "#d6409f"),
 }
+
+// Match foreground contrast on the live sheet and in offline diagrams.
+export function paperInk(fill?:string,opacity=1) {
+  if (!fill || opacity < 0.6) return undefined
+  const [r,g,b] = [1,3,5].map(i => Number.parseInt(fill.slice(i,i+2),16)/255)
+  return .299*r+.587*g+.114*b < .53 ? "#ffffff" : "#172033"
+}
