@@ -44,7 +44,7 @@ function Handles({ visible, anchors }: { visible: boolean; anchors?: Record<Side
             }
           }
           className={cn(
-            "!size-2.5 !rounded-full !border-2 !border-sheet !bg-cobalt transition-opacity",
+            "canvas-port !size-2.5 !rounded-full !border-2 !border-sheet !bg-cobalt transition-opacity",
             visible ? "opacity-100" : "opacity-0 group-hover/node:opacity-100"
           )}
         />
@@ -207,15 +207,17 @@ function Corner({ wb, at }: { wb: WbNode; at: Point }) {
 function NameField({ id, title, className }: { id: string; title: string; className?: string }) {
   const translate = useTranslations()
 
-  const { rename, finishNaming } = useWhiteboardActions()
+  const { rename, finishNaming, caret } = useWhiteboardActions()
   const [value, setValue] = useState(title)
   const [before] = useState(title)
   const field = useRef<HTMLTextAreaElement>(null)
   const ended = useRef(false)
   useEffect(() => {
-    field.current?.focus()
-    field.current?.select()
-  }, [])
+    const input=field.current
+    input?.focus({preventScroll:true})
+    if(caret===undefined) input?.select()
+    else input?.setSelectionRange(caret,caret)
+  }, [caret])
 
   function end(how: NameEnd) {
     if (ended.current) return
@@ -233,17 +235,20 @@ function NameField({ id, title, className }: { id: string; title: string; classN
       value={value}
       maxLength={200}
       className={cn(
-        "nodrag nopan nowheel pointer-events-auto field-sizing-content max-w-full resize-none bg-transparent text-center outline-none placeholder:text-graphite",
+        "nodrag nopan nowheel pointer-events-auto field-sizing-content w-full max-h-full max-w-full cursor-text resize-none bg-transparent text-center outline-none placeholder:text-graphite",
         className
       )}
       onChange={(event) => {
-        // A name is one line; a pasted line break is a space.
-        const next = event.target.value.replace(/\s*\n\s*/g, " ")
+        const next = event.target.value
         setValue(next)
         rename(id, next)
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return
+        if (event.key === "Enter" && event.shiftKey) {
+          event.stopPropagation()
+          return
+        }
         const how: NameEnd | null =
           event.key === "Enter" ? "keep" : event.key === "Tab" ? (event.shiftKey ? "below" : "right") : event.key === "Escape" ? "cancel" : null
         if (!how) return
@@ -303,7 +308,19 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
   const lines = linesThatFit(geometry.text.height - (wb.path ? PATH_ROOM : 0), wb.fontSize ? wb.fontSize * 1.375 : LINE_HEIGHT, wb.path ? 2 : 3)
 
   return (
-    <div className="group/node relative size-full text-center text-[13px] leading-snug font-medium">
+    <div className={cn("group/node relative size-full text-center text-[13px] leading-snug font-medium",
+      naming===id && !wb.block && "nodrag nopan cursor-text")}
+      onPointerDown={event=>{
+        if(naming!==id || wb.block || event.button!==0 || (event.target as Element).closest("textarea,button,input,select,.react-flow__resize-control")) return
+        const field=event.currentTarget.querySelector("textarea")
+        if(!field)return
+        event.preventDefault()
+        const rect=field.getBoundingClientRect()
+        const offset=event.clientX<rect.left+rect.width/2?0:field.value.length
+        field.focus({preventScroll:true})
+        field.setSelectionRange(offset,offset)
+      }}
+    >
       {/* The shape is drawn, not styled, so that every outline is a crisp
           one pixel line at any size. Only the painted shape takes the
           pointer: the empty corners of a diamond's box belong to the canvas. */}
@@ -348,12 +365,13 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
           top: geometry.text.y,
           width: geometry.text.width,
           height: geometry.text.height,
+          ...(naming===id?{fontSize:wb.fontSize,fontWeight:wb.textStyle==="bold"?700:undefined,fontStyle:wb.textStyle==="italic"?"italic":undefined}:{}),
         }}
       >
         {!isPin && (naming === id ? (
-          <NameField id={id} title={wb.title} />
+          <NameField id={id} title={wb.title} className={wb.textAlign==="left"?"text-left":wb.textAlign==="right"?"text-right":""} />
         ) : (
-          <span data-name="" className="pointer-events-auto line-clamp-3 max-w-full break-words" style={{ WebkitLineClamp: lines, fontSize: wb.fontSize, textAlign: wb.textAlign,
+          <span data-name="" className="pointer-events-auto line-clamp-3 max-w-full whitespace-pre-wrap break-words" style={{ WebkitLineClamp: lines, fontSize: wb.fontSize, textAlign: wb.textAlign,
             fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}>
             {wb.title || translate("Untitled")}
           </span>
@@ -401,7 +419,7 @@ export function TextNode({ id, data, selected, width }: NodeProps<FlowNode>) {
         handleClassName="!size-2 !rounded-[2px] !border-cobalt !bg-sheet"
       />
       <h3
-        className="font-heading text-lg leading-tight font-semibold break-words"
+        data-name="" className="font-heading text-lg leading-tight font-semibold whitespace-pre-wrap break-words"
         style={{ color: wb.color === "default" ? undefined : color.text, fontSize: wb.fontSize, textAlign: wb.textAlign,
           fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}
       >

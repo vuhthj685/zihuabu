@@ -22,6 +22,7 @@ import { attachmentFormat, ATTACHMENT_MAX_BYTES, mediaPath, mediaHref } from "@/
 import { useMediaUrl } from "@/lib/whiteboard/media-urls"
 import {
   COLOR_KEYS,
+  ENDS,
   COLORS,
   type ColorKey,
   type OpenMode,
@@ -331,6 +332,80 @@ function NodeStyle({
   )
 }
 
+type LineProps = {edge: WbEdge;onChange:(patch:Partial<Omit<WbEdge,"id">>)=>void}
+
+const tips={triangle:"Solid arrow",open:"Open arrow",dot:"Solid dot",diamond:"Diamond",bar:"End bar"}
+function EndpointControls({edge,onChange}:LineProps){
+  const t=useTranslations()
+  return <div className="grid grid-cols-2 gap-2 text-xs">
+    {(["startStyle","endStyle"] as const).map(side=>{
+      const start=side==="startStyle"
+      const active=edge.direction==="both"||edge.direction===(start?"reverse":"forward")
+      const opposite=edge.direction==="both"||edge.direction===(start?"forward":"reverse")
+      return <label key={side}>{t(start?"Start style":"End style")}
+        <select className="mt-1 block h-8 w-full rounded border border-rule bg-sheet" value={active?edge[side]??"triangle":"none"}
+          onChange={e=>{
+            const style=e.target.value
+            const direction=style==="none"?(opposite?(start?"forward":"reverse"):"none"):(opposite?"both":start?"reverse":"forward")
+            onChange({direction,...(style==="none"?{}:{[side]:style})})
+          }}>
+          <option value="none">{t("None")}</option>
+          {ENDS.map(k=><option value={k} key={k}>{t(tips[k])}</option>)}
+        </select>
+      </label>
+    })}
+    <label>{t("Line width")}
+      <select className="mt-1 block h-8 w-full rounded border border-rule bg-sheet" value={edge.lineWidth??1.5} onChange={e=>onChange({lineWidth:Number(e.target.value)})}>
+        {[1,1.5,2,3,4,6].map(value=><option value={value} key={value}>{value}</option>)}
+      </select>
+    </label>
+    <label>{t("Opacity")}
+      <select className="mt-1 block h-8 w-full rounded border border-rule bg-sheet" value={edge.lineOpacity??1} onChange={e=>onChange({lineOpacity:Number(e.target.value)})}>
+        {[1,.8,.6,.4,.2].map(value=><option value={value} key={value}>{value*100}%</option>)}
+      </select>
+    </label>
+  </div>
+}
+
+export function ConnectorTools({edge,onChange}:LineProps){
+  const t=useTranslations()
+  const buttons=[["forward","Forward arrow","→"],["both","Both ends","↔"],["reverse","Reverse arrow","←"],["none","No arrows","—"]] as const
+  const css="h-8 max-w-20 rounded border border-rule bg-sheet text-xs"
+  return <>
+    {buttons.map(([value,label,symbol])=>
+      <button key={value} type="button" title={t(label)} aria-label={t(label)} aria-pressed={value===edge.direction}
+        className="size-8 shrink-0 rounded-md text-lg hover:bg-paper aria-pressed:bg-cobalt/10 aria-pressed:text-cobalt"
+        onClick={()=>onChange({direction:value})}>{symbol}</button>)}
+    <select className={css} value={edge.shape} aria-label={t("Connector path")}
+      onChange={e=>onChange({shape:e.target.value as WbEdge["shape"],points:[]})}>
+      <option value="straight">{t("Straight")}</option>
+      <option value="spline">{t("Curved")}</option>
+      <option value="step">{t("Angled")}</option>
+    </select>
+    <select className={css} value={edge.stroke} aria-label={t("Stroke")}
+      onChange={e=>onChange({stroke:e.target.value as WbEdge["stroke"]})}>
+      <option value="solid">{t("Solid")}</option>
+      <option value="dashed">{t("Dashed line")}</option>
+      <option value="dotted">{t("Dotted line")}</option>
+      <option value="double">{t("Double line")}</option>
+    </select>
+    <Popover>
+      <PopoverTrigger render={<Button variant="ghost" size="icon-sm" title={t("Connector style")} aria-label={t("Connector style")}><Paintbrush/></Button>}/>
+      <PopoverContent data-whiteboard-menu="" aria-label={t("Connector style")} className="max-h-[min(28rem,var(--available-height))] w-72 overflow-auto">
+        <EndpointControls edge={edge} onChange={onChange}/>
+        <ColorField value={edge.color} onChange={color=>onChange({color})}/>
+        <label className="flex items-center justify-between text-xs">{t("Arrow size")}
+          <select className={css} value={edge.arrowSize??14} onChange={e=>onChange({arrowSize:Number(e.target.value)})}>
+            <option value={10}>{t("Small")}</option><option value={14}>{t("Medium")}</option><option value={20}>{t("Large")}</option>
+          </select>
+        </label>
+        {(edge.sourceHandle||edge.targetHandle)&&
+          <Button size="sm" variant="outline" onClick={()=>onChange({fixedSides:!edge.fixedSides})}>{t(edge.fixedSides?"Use automatic endpoints":"Restore original endpoints")}</Button>}
+      </PopoverContent>
+    </Popover>
+  </>
+}
+
 function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial<Omit<WbEdge, "id">>) => void }) {
   const translate = useTranslations()
 
@@ -365,6 +440,7 @@ function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial
             { value: "solid", label: translate("Solid") },
             { value: "dashed", label: translate("Dashed") },
             { value: "dotted", label: translate("Dotted") },
+            { value: "double", label: translate("Double line") },
           ]}
           onChange={(stroke) => onChange({ stroke })}
         />
@@ -380,6 +456,7 @@ function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial
         ]}
         onChange={(direction) => onChange({ direction })}
       />
+      <EndpointControls edge={edge} onChange={onChange}/>
       <label className="flex items-center justify-between gap-2 text-xs">{translate("Arrow size")}
         <select value={edge.arrowSize ?? 14} onChange={(event) => onChange({ arrowSize: Number(event.target.value) })} className="rounded border border-rule bg-sheet px-2 py-1">
           <option value={10}>{translate("Small")}</option><option value={14}>{translate("Medium")}</option><option value={20}>{translate("Large")}</option>

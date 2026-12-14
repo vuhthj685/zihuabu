@@ -69,6 +69,13 @@ export function SettingsDialog({ open, onOpen, commands }: { open: boolean; onOp
       <label className={row}>{t("Drawing tools")} <select value={values.toolStyle} className={select} onChange={(event) => setPreferences({ toolStyle: event.target.value as typeof values.toolStyle })}>
         <option value="toolbar">{t("Toolbar")}</option><option value="ring">{t("Tool ring")}</option>
       </select></label>
+      <label className={row}>{t("Wheel sensitivity")}
+        <select value={values.zoomStep} className={select} onChange={e => setPreferences({zoomStep: Number(e.target.value) as typeof values.zoomStep})}>
+          <option value="8">{t("Fine (8%)")}</option>
+          <option value="15">{t("Comfortable (15%)")}</option>
+          <option value="20">{t("Fast (20%)")}</option>
+        </select>
+      </label>
       <label className={row}>{t("Shape placement")} <select value={values.shapeSize} className={select} onChange={(event) => setPreferences({ shapeSize: event.target.value as typeof values.shapeSize })}>
         <option value="standard">{t("Place at standard size")}</option><option value="draw">{t("Drag to size")}</option>
       </select></label>

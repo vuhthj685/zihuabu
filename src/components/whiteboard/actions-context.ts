@@ -25,6 +25,7 @@ export type WhiteboardActions = {
   repository: ProjectSource | null
   // The node whose name is being typed on the canvas, if any.
   naming: string | null
+  caret?: number
   rename: (nodeId: string, title: string) => void
   // Link cards whose page is still being read (lib/links).
   pendingLinks: ReadonlySet<string>

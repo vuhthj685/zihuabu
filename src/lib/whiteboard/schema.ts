@@ -13,7 +13,9 @@ import { NODE_SHAPES, type NodeShape } from "./shapes"
 
 export type NodeKind = "plain" | "text" | "group" | "media" | "link"
 export type EdgeShape = "spline" | "step" | "straight"
-export type EdgeStroke = "solid" | "dotted" | "dashed"
+export type EdgeStroke = "solid" | "dotted" | "dashed" | "double"
+export const ENDS = ["triangle","open","dot","diamond","bar"] as const
+export type EndStyle = typeof ENDS[number]
 export type EdgeDirection = "none" | "forward" | "reverse" | "both"
 // How a page an object holds opens (R4.8): beside the whiteboard in the side
 // panel, in a pop-up over it, or as a page of its own.
@@ -108,6 +110,10 @@ export type WbEdge = {
   layer?: string
   points?: { x: number; y: number }[]
   arrowSize?: number
+  startStyle?: EndStyle
+  endStyle?: EndStyle
+  lineWidth?: number
+  lineOpacity?: number
   shape: EdgeShape
   stroke: EdgeStroke
   direction: EdgeDirection
@@ -298,7 +304,11 @@ export function readEdge(id: string, map: Y.Map<unknown>): WbEdge {
     ...(Array.isArray(points) && points.length <= 64 && points.every((p) => p && Number.isFinite(p.x) && Number.isFinite(p.y)) ? { points } : {}),
     ...(numberOrNull(map, "arrowSize") !== null ? { arrowSize: Math.max(8, Math.min(28, number(map, "arrowSize", 14))) } : {}),
     shape: pick(map, "shape", ["spline", "step", "straight"] as const, "spline"),
-    stroke: pick(map, "stroke", ["solid", "dotted", "dashed"] as const, "solid"),
+    stroke: pick(map, "stroke", ["solid", "dotted", "dashed", "double"] as const, "solid"),
+    ...(map.has("startStyle") ? {startStyle:pick(map,"startStyle",ENDS,"triangle")} : {}),
+    ...(map.has("endStyle") ? {endStyle:pick(map,"endStyle",ENDS,"triangle")} : {}),
+    ...(map.has("lineWidth") ? {lineWidth: Math.min(6,Math.max(1,number(map,"lineWidth",1.5)))} : {}),
+    ...(map.has("lineOpacity") ? {lineOpacity: Math.min(1,Math.max(.15,number(map,"lineOpacity",1)))} : {}),
     direction: pick(map, "direction", ["none", "forward", "reverse", "both"] as const, "forward"),
     color: pick(map, "color", COLOR_KEYS, "default"),
     label: text(map, "label"),

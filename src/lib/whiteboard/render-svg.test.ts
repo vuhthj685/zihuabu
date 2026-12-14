@@ -225,6 +225,17 @@ describe("renderWhiteboardSvg", () => {
     expect(heads("both")).toEqual(["400,32", "160,32"])
   })
 
+  it("preserves two rails, mixed arrow tips and opacity in SVG", () => {
+    const svg=render(two,[edge({id:"e",source:"a",target:"b",direction:"both",stroke:"double",startStyle:"dot",endStyle:"open",lineOpacity:.6,lineWidth:2})])
+    const root=parse(svg)
+    expect(all(root,"mask")).toHaveLength(1)
+    expect(svg).toContain('mask="url(#rail0)"')
+    expect(svg).toContain('opacity="0.6"')
+    expect(svg).toContain('stroke-width="6"')
+    expect(svg).toContain('M0 0A4')
+    expect(svg).toContain('M-8 -5L0 0L-8 5')
+  })
+
   it("labels an edge on a pill", () => {
     const root = parse(render(two, [edge({ id: "e", source: "a", target: "b", label: "reads from" })]))
     expect(all(root, "text").some((text) => text.textContent === "reads from")).toBe(true)

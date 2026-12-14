@@ -38,3 +38,47 @@
 .block-body textarea { resize:none; }
 .block-body :focus-visible { outline:1px solid var(--cobalt); outline-offset:-1px; }
 .react-flow__controls button { min-width:34px; }
+
+.react-flow[data-tool="pan"] .react-flow__pane { cursor: grab; }
+.react-flow[data-tool="pan"] .react-flow__pane:active { cursor: grabbing; }
+.react-flow[data-tool="connect"] :is(.react-flow__pane,.react-flow__node) { cursor: crosshair; }
+.react-flow[data-tool="connect"] .react-flow__node:hover { outline: 2px solid var(--cobalt); }
+
+/* Keep React Flow's measured anchor unchanged. Enlarge the outward-facing
+   hit target in screen pixels, without swallowing clicks inside the box. */
+.react-flow .canvas-port {
+  --dx: 0px;
+  --dy: 0px;
+  z-index: 8;
+  opacity: 0 !important;
+  border-color: transparent !important;
+  background: transparent !important;
+}
+.canvas-port.react-flow__handle-top { --dy: -13px; }
+.canvas-port.react-flow__handle-bottom { --dy: 13px; }
+.canvas-port.react-flow__handle-left { --dx: -13px; }
+.canvas-port.react-flow__handle-right { --dx: 13px; }
+.react-flow:not([data-tool]) .react-flow__node:is(:hover,:focus-visible) .canvas-port,
+.react-flow .canvas-port:is(.connectingfrom,.connectingto,.valid) { opacity: 1 !important; }
+.react-flow .canvas-port::after {
+  content: "+";
+  display: grid;
+  place-items: center;
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) scale(var(--port-scale,1)) translate(var(--dx),var(--dy));
+  color: white;
+  font: 600 14px/1 system-ui;
+  background: radial-gradient(circle closest-side, var(--cobalt) 58%, var(--sheet) 61% 69%, transparent 72%);
+}
+.react-flow .canvas-port:is(:hover,.connectingfrom,.connectingto,.valid)::after {
+  background: radial-gradient(circle closest-side, var(--cobalt) 73%, var(--sheet) 76% 85%, transparent 88%);
+}
+.react-flow .react-flow__node:has(textarea:focus) .canvas-port { visibility: hidden; }
+
+.react-flow:has([data-drawing="eraser"]) [data-ink-hit] { pointer-events: stroke; }
+.react-flow .react-flow__node:not(:hover):not(:focus-visible) .canvas-port:not(.connectingfrom,.connectingto,.valid)::after { pointer-events: none; }
+.react-flow .canvas-port[class] { background-color: transparent !important; border-color: transparent !important; }

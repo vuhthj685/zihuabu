@@ -1,13 +1,14 @@
 "use client"
 
-import { useReactFlow, type NodeProps } from "@xyflow/react"
-import { Lock, LockOpen, ArrowUp, ArrowDown, Eye, EyeOff, Layers3, Merge, Plus, Trash2 } from "lucide-react"
+import { useViewport, useReactFlow, type NodeProps } from "@xyflow/react"
+import { Eraser, Lasso, Pencil, Lock, LockOpen, ArrowUp, ArrowDown, Eye, EyeOff, Layers3, Merge, Plus, Trash2 } from "lucide-react"
 import { useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { useTranslations } from "@/lib/i18n/client"
 import { baseLayer, type Layer } from "@/lib/whiteboard/layers"
-import { COLORS, type ColorKey } from "@/lib/whiteboard/schema"
+import { SHAPE_LABELS, shapeGeometry, type NodeShape } from "@/lib/whiteboard/shapes"
+import { COLORS, DEFAULT_SIZE, type NodeKind, type ColorKey } from "@/lib/whiteboard/schema"
 import type { FlowEdge, FlowNode } from "@/lib/whiteboard/use-whiteboard"
 
 type Point = { x: number; y: number }
@@ -16,70 +17,131 @@ export function InkNode({ data, selected }: NodeProps<FlowNode>) {
   const { ink, color, penWidth } = data.wb
   return <svg className={`overflow-visible ${selected ? "outline-1 outline-dashed outline-cobalt" : ""}`} width={data.wb.width ?? 20} height={data.wb.height ?? 20}
     data-ink-node="" aria-hidden>
+    <polyline data-ink-hit="" points={ink?.join(" ")} fill="none" stroke="transparent" strokeWidth={14}
+      strokeLinecap="round" vectorEffect="non-scaling-stroke" pointerEvents="none"/>
     <polyline points={ink?.join(" ")} fill="none" stroke={color === "default" ? "var(--ink)" : COLORS[color].stroke}
       strokeWidth={penWidth ?? 3} strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 }
 
-export function DrawingSurface({ mode, color, width, add, draw, erase, lasso }: {
+// The preview and the committed shape use the same geometry. The click
+// threshold is in screen pixels so zoom never changes the gesture.
+function placement(start: Point, end: Point, kind: NodeKind, zoom:number) {
+  const dx=end.x-start.x,dy=end.y-start.y
+  const click=Math.hypot(dx,dy)<5
+  const defaults=DEFAULT_SIZE[kind]
+  const width=click?(defaults.width??160):Math.max(kind==="plain"?48:100,Math.min(2400,Math.abs(dx)/zoom))
+  const height=kind==="text"?40:click?(defaults.height??64):Math.max(40,Math.min(2400,Math.abs(dy)/zoom))
+  const x=start.x-(click?width*zoom/2:dx<0?width*zoom:0)
+  const y=start.y-(click?height*zoom/2:dy<0?height*zoom:0)
+  return {x,y,width,height}
+}
+
+export function DrawingSurface({ mode, color, width, add, draw, erase, lasso,kind,shape,openRing }: {
   mode: "pen" | "eraser" | "lasso" | "shape"; color: ColorKey; width: number;
+  kind:NodeKind|null;shape:NodeShape;openRing?:(at:Point)=>void
   add: (points: Point[], color: ColorKey, width: number) => void
-  draw: (from: Point, to: Point) => void
+  draw: (center:Point,width:number,height:number) => void
   erase: (ids: string[]) => void; lasso: (points: Point[]) => void
 }) {
   const translate = useTranslations()
   const flow = useReactFlow<FlowNode, FlowEdge>()
+  const {zoom}=useViewport()
   const pointer = useRef<number | null>(null)
   const points = useRef<Point[]>([])
   const erased = useRef(new Set<string>())
   const [preview, setPreview] = useState("")
+  const [spot,move]=useState<Point|null>(null)
+  const [origin,start]=useState<Point|null>(null)
+  const stroke=color==="default"?"var(--ink)":COLORS[color].stroke
+  const box=kind && spot?placement(origin??spot,spot,kind,zoom):null
+  const label=translate(mode==="eraser"?"Eraser":mode==="lasso"?"Lasso":mode==="pen"?"Pen":kind==="text"?"Text":SHAPE_LABELS[shape])
+  const Marker=mode==="pen"?Pencil:mode==="eraser"?Eraser:Lasso
+  const key=kind==="text"?"text":kind?shape:mode
+  function point(e:React.PointerEvent<SVGSVGElement>){
+    const rect=e.currentTarget.getBoundingClientRect()
+    return {x:e.clientX-rect.left,y:e.clientY-rect.top}
+  }
   function sample(event: React.PointerEvent<SVGSVGElement>) {
-    const point = { x: event.clientX, y: event.clientY }
+    const at=point(event)
+    move(at)
+    if(pointer.current!==event.pointerId||mode==="shape")return
     if (mode === "eraser") {
-      const ink = document.elementsFromPoint(point.x, point.y)
-        .map((element) => element.closest<HTMLElement>(".react-flow__node-wb-ink")).find(Boolean)
-      if (ink?.dataset.id) erased.current.add(ink.dataset.id)
+      const prev=points.current.at(-1)??at
+      const steps=Math.min(120,Math.max(1,Math.ceil(Math.hypot(at.x-prev.x,at.y-prev.y)/6)))
+      points.current=[at]
+      for(let i=1;i<=steps;i++){
+        const hit=document.elementsFromPoint(event.clientX+(prev.x-at.x)*(1-i/steps),event.clientY+(prev.y-at.y)*(1-i/steps))
+          .find(element=>element.matches("[data-ink-node] polyline"))
+        const id=hit?.closest<HTMLElement>(".react-flow__node-wb-ink")?.dataset.id
+        if(id && flow.getNode(id)?.selectable!==false)erased.current.add(id)
+      }
       return
     }
-    if (points.current.length >= 6000) return
-    const old = points.current.at(-1)
-    if (old && Math.hypot(point.x - old.x, point.y - old.y) < 1.5) return
-    points.current.push(point)
-    const rect = event.currentTarget.getBoundingClientRect()
-    const a = points.current[0]
-    const outline = mode === "shape" ? [a, { x: point.x, y: a.y }, point, { x: a.x, y: point.y }, a] : points.current
-    setPreview(outline.map(({ x, y }) => `${x - rect.x},${y - rect.y}`).join(" "))
+    if (points.current.length>=6000)return
+    const old=points.current.at(-1)
+    if(old && Math.hypot(at.x-old.x,at.y-old.y)<1.5)return
+    points.current.push(at)
+    setPreview(oldPath=>oldPath+" "+at.x+","+at.y)
+  }
+  function cancel(){
+    pointer.current=null;setPreview("");start(null);move(null)
+    points.current=[];erased.current.clear()
   }
   return (
-    <svg className={`absolute inset-0 z-10 size-full touch-none ${mode === "eraser" ? "cursor-cell" : "cursor-crosshair"}`}
-      aria-label={translate(mode === "eraser" ? "Eraser" : mode === "lasso" ? "Lasso" : mode === "shape" ? "Drag to size" : "Pen")}
-      onPointerDown={(event) => {
-        if (event.button !== 0 || pointer.current !== null) return
-        pointer.current = event.pointerId
+    <svg className="absolute inset-0 z-10 size-full touch-none cursor-crosshair"
+      aria-label={label} data-drawing={key}
+      onContextMenu={event=>{if(openRing){event.preventDefault();cancel();openRing({x:event.clientX,y:event.clientY})}}}
+      onPointerEnter={e=>{if(e.pointerType!=="touch"&&pointer.current===null)move(point(e))}}
+      onPointerLeave={()=>{if(pointer.current===null)move(null)}}
+      onPointerDown={event=>{
+        if(event.button!==0||pointer.current!==null||!event.isPrimary)return
         event.currentTarget.setPointerCapture(event.pointerId)
-        points.current = []
-        erased.current.clear()
-        sample(event)
+        pointer.current=event.pointerId
+        start(point(event));sample(event)
       }}
-      onPointerMove={(event) => { if (pointer.current === event.pointerId) sample(event) }}
-      onPointerCancel={() => { pointer.current = null; setPreview("") }}
-      onPointerUp={(event) => {
-        if (pointer.current !== event.pointerId) return
+      onPointerMove={event=>{if(pointer.current===null||pointer.current===event.pointerId)sample(event)}}
+      onPointerCancel={cancel}
+      onLostPointerCapture={e=>{if(pointer.current===e.pointerId)cancel()}}
+      onPointerUp={event=>{
+        if(pointer.current!==event.pointerId)return
         sample(event)
-        pointer.current = null
-        setPreview("")
-        if (mode === "eraser") erase([...erased.current])
-        else if (mode==="shape" || points.current.length >= (mode === "lasso" ? 3 : 2)) {
-          const path = points.current.map((point) => flow.screenToFlowPosition(point, { snapToGrid: false }))
-          if (mode === "shape") draw(path[0], path.at(-1)!)
-          else if (mode === "lasso") lasso(path)
-          else add(path, color, width)
+        const rect=event.currentTarget.getBoundingClientRect()
+        const toCanvas=(p:Point)=>flow.screenToFlowPosition({x:p.x+rect.left,y:p.y+rect.top},{snapToGrid:false})
+        if (mode==="eraser")erase([...erased.current])
+        else if(mode==="pen"&&points.current.length===1){
+          const p=toCanvas(points.current[0])
+          add([p,{x:p.x+.01,y:p.y}],color,width)
         }
-      }}
-    >
-      <polyline points={preview} fill="none" stroke={color === "default" ? "var(--ink)" : COLORS[color].stroke}
-        strokeWidth={mode === "lasso" ? 1.5 : width * flow.getZoom()}
-        strokeDasharray={mode === "lasso" ? "5 3" : undefined} strokeLinecap="round" strokeLinejoin="round" />
+        else if(kind && origin){
+          const {x,y,width:w,height:h}=placement(origin,point(event),kind,zoom)
+          draw(toCanvas({x:x+w*zoom/2,y:y+h*zoom/2}),w,h)
+        }else if(points.current.length>=(mode==="lasso"?3:2)){
+          const path=points.current.map(toCanvas)
+          if(mode==="lasso")lasso(path)
+          else add(path,color,width)
+        }
+        cancel()
+        if(event.pointerType!=="touch")move(point(event))
+      }}>
+      <g pointerEvents="none" aria-hidden>
+        {box && <g transform={"translate("+box.x+" "+box.y+") scale("+zoom+")"} data-tool-preview={key}>
+          <path d={shapeGeometry(shape,{x:0,y:0,width:box.width,height:box.height}).outline}
+            fill="var(--cobalt)" fillOpacity=".09" stroke="var(--cobalt)" strokeDasharray="6 4" vectorEffect="non-scaling-stroke"/>
+          {kind==="text"&&<text x="8" y="25" fill="var(--cobalt)">{label}</text>}
+        </g>}
+        {preview&&<polyline points={preview} fill={mode==="lasso"?"var(--cobalt)":"none"} fillOpacity=".08"
+          stroke={mode==="lasso"?"var(--cobalt)":stroke} strokeWidth={mode==="lasso"?1.5:width*zoom}
+          strokeDasharray={mode==="lasso"?"5 3":undefined} strokeLinecap="round" strokeLinejoin="round"/>}
+        {spot&&!kind&&<g transform={"translate("+spot.x+" "+spot.y+")"} data-tool-preview={mode}>
+          {mode==="pen"&&<circle r={Math.max(1,width*zoom/2)} fill={stroke} stroke="var(--sheet)" strokeWidth=".5"/>}
+          {mode==="eraser"&&<circle r="7" stroke="var(--ink)" fill="var(--sheet)" fillOpacity=".55"/>}
+          {!origin&&<g transform="translate(13 12)">
+            <rect width="24" height="24" rx="6" fill="var(--sheet)" stroke="var(--rule)"/>
+            <Marker x="4" y="4" size={16} color={mode==="pen"?stroke:"var(--ink)"}/>
+          </g>}
+        </g>}
+      </g>
     </svg>
   )
 }

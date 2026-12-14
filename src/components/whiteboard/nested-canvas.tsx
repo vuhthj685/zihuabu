@@ -64,7 +64,7 @@ export function ExpandedCanvasNode({ id, data, selected }: NodeProps<FlowNode>) 
       </div>
       <div className="nodrag flex-1 bg-cobalt/[.025]" aria-label={translate("Expanded child canvas")} />
       {[Position.Left, Position.Right, Position.Top, Position.Bottom].map((side) => (
-        <Handle key={side} id={side} type="source" position={side} className="!size-2 !bg-cobalt" />
+        <Handle key={side} id={side} type="source" position={side} className="canvas-port !size-2 !bg-cobalt" />
       ))}
     </div>
   )
@@ -578,7 +578,7 @@ export function useNestedCanvas(
     if (!a && !b) return false
     if (!a || !b || a.board !== b.board || (replace && child(replace)?.board !== a.board)) return true
     modify(a.board, (doc) => {
-      const fields = { ...c, source: a.original, target: b.original }
+      const fields = { ...c, source: a.original, target: b.original, fixedSides: Boolean(c.sourceHandle || c.targetHandle) }
       const e = replace && edgesMap(doc).get(child(replace)!.original)
       if (e) patchYMap(e, fields)
       else edgesMap(doc).set(crypto.randomUUID(), toYMap({ ...fields, shape, direction: "forward" }))

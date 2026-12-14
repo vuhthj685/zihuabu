@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react"
 
 export type CanvasPreferences = {
+  zoomStep: 8 | 15 | 20
   motion: "full" | "reduced" | "none"
   keymap: "classic" | "flow"
   grid: "dots" | "lines" | "cross" | "none"
@@ -16,7 +17,7 @@ export type CanvasPreferences = {
   customKeys: Record<string, string>
 }
 const key = "zihuabu-editor-preferences"
-const base: CanvasPreferences = { motion: "full", keymap:"classic", grid: "dots", snap: true, background: "paper", shapeSize: "standard", toolStyle: "ring",
+const base: CanvasPreferences = { zoomStep: 15, motion: "full", keymap:"classic", grid: "dots", snap: true, background: "paper", shapeSize: "standard", toolStyle: "ring",
   line: "spline", fontSize: 13, defaultName: "", showPorts: true, autosave: "manual", customKeys: {} }
 let saved: CanvasPreferences | null = null
 const listeners = new Set<() => void>()

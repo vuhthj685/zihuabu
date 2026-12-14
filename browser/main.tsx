@@ -39,6 +39,15 @@ import { newSample, type SampleKind } from "./sample"
 import Link, { useRoute, useRouter } from "./routing"
 import { codeOf, forgetDeletedDrafts, unsavedMessage, visibleDocuments, workspace } from "./workspace"
 
+// Sonner pauses its own clock on hover and while the tab is hidden. Trash
+// remains recoverable from the directory even after the shortcut expires.
+let trashTimer: ReturnType<typeof setTimeout> | undefined
+function notifyTrash(message: string, label: string, undo: () => void) {
+  clearTimeout(trashTimer)
+  toast(message, { id: "trash", duration: Infinity, action: { label, onClick: undo } })
+  trashTimer = setTimeout(() => toast.dismiss("trash"), 3000)
+}
+
 const user = { id: "visitor", name: "", color: userColor("visitor") }
 function Application() {
   const [locale, setLocale] = useState(chosenLocale)
@@ -73,10 +82,7 @@ function Screen({ switchLanguage }: { switchLanguage: () => void }) {
       const saved=await markProject(item.id,patch)
       setProjects(rows=>rows?.map(row=>row.id===saved.id?saved:row))
       setError("")
-      if (patch.trashed) toast(t("Moved “{0}” to trash.", item.name), {
-        id: "trash", duration: 3000,
-        action: { label: t("Undo"), onClick: () => void mark(item, { trashed: false }) },
-      })
+      if (patch.trashed) notifyTrash(t("Moved “{0}” to trash.", item.name), t("Undo"), () => void mark(item, { trashed: false }))
       if (patch.trashed === false) {
         toast.dismiss("trash")
         toast.success(t("Restored “{0}”.", item.name))
@@ -441,10 +447,7 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
 
   async function trashDocument(row: BrowserDocument) {
     await session.patch(row.id, { deleted: true })
-    toast(t("Moved “{0}” to trash.", row.title), {
-      id: "trash", duration: 3000,
-      action: { label: t("Undo"), onClick: () => perform(session.patch(row.id, { deleted: false })) },
-    })
+    notifyTrash(t("Moved “{0}” to trash.", row.title), t("Undo"), () => perform(session.patch(row.id, { deleted: false })))
   }
 
   async function exportZip() {

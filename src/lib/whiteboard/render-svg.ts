@@ -1,6 +1,6 @@
 import {blockText} from "./content"
 import { attachmentFormat } from "./media"
-import { orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
+import { capPaths, lineMaskBox, orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
 import { visibleInLayers, type Layer } from "./layers"
 
 import type { ProjectSource } from "@/lib/github/source"
@@ -720,7 +720,11 @@ function stepRoute(from: Point, fromSide: Side, to: Point, toSide: Side): Route 
 // A closed arrowhead with its tip on the node's side, pointing in. Drawn as
 // a shape, not an SVG marker: not every image renderer turns markers to
 // follow the line.
-function arrowhead(tip: Point, side: Side, color: string, size = 14) {
+function arrowhead(tip: Point, side: Side, color: string, size = 14, style?:WbEdge["startStyle"]) {
+  if(style) {
+    const angle={left:0,right:180,top:90,bottom:-90}[side]
+    return `<path transform="translate(${n(tip.x)} ${n(tip.y)}) rotate(${angle}) scale(${n(size/14)})" d="${capPaths[style]}" fill="${style==="bar"||style==="open"?"none":color}" stroke="${color}" stroke-width="1.5" stroke-linejoin="round"/>`
+  }
   const out = NORMALS[side]
   const scale = size / 14
   const across = { x: -out.y, y: out.x }
@@ -733,7 +737,7 @@ const PILL = { fontSize: 11, height: 20, paddingX: 6, gap: 4, icon: 12, emoji: 1
 
 type DrawnEdge = { line: string; label: string; reach: Box[] }
 
-function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, lane?: number): DrawnEdge | null {
+function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, index:number, lane?: number): DrawnEdge | null {
   const source = placed.get(edge.source)
   const target = placed.get(edge.target)
   if (!source || !target) return null
@@ -750,10 +754,19 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, l
   // Default edges are graphite, quieter than the nodes they join.
   const color = edge.color === "default" ? palette.graphite : COLORS[edge.color].stroke
   const dotted = edge.stroke === "dotted" ? ' stroke-dasharray="2 6" stroke-linecap="round"' : edge.stroke === "dashed" ? ' stroke-dasharray="8 5"' : ""
-  const line =
-    `<path d="${route.path}" fill="none" stroke="${color}" stroke-width="1.5"${dotted}/>` +
-    (edge.direction === "forward" || edge.direction === "both" ? arrowhead(to, toSide, color, edge.arrowSize) : "") +
-    (edge.direction === "reverse" || edge.direction === "both" ? arrowhead(from, fromSide, color, edge.arrowSize) : "")
+  const width=edge.lineWidth??1.5, gap=Math.max(2,width)
+  const double=edge.stroke==="double"
+  const size=(edge.arrowSize??14)*Math.max(1,width/3)
+  let mask=""
+  if(double){
+    const {x,y,width:w,height:h}=lineMaskBox([from,...(edge.points?.length?edge.points:auto??[]),to])
+    const attrs=`x="${x}" y="${y}" width="${w}" height="${h}"`
+    mask=`<defs><mask id="rail${index}" maskUnits="userSpaceOnUse" ${attrs}><rect ${attrs} fill="white"/><path d="${route.path}" stroke="black" stroke-width="${gap}" fill="none" stroke-linejoin="round"/></mask></defs>`
+  }
+  const line = `<g opacity="${edge.lineOpacity??1}">`+mask+
+    `<path d="${route.path}" fill="none" stroke="${color}" stroke-width="${double?2*width+gap:width}" stroke-linejoin="round"${double?` mask="url(#rail${index})"`:""}${dotted}/>` +
+    (edge.direction === "forward" || edge.direction === "both" ? arrowhead(to, toSide, color, size,edge.endStyle??(double?"triangle":undefined)) : "") +
+    (edge.direction === "reverse" || edge.direction === "both" ? arrowhead(from, fromSide, color, size,edge.startStyle??(double?"triangle":undefined)) : "")+"</g>"
 
   // The label, the code mark and the document mark share the middle of the
   // line, side by side, as they do on the canvas. Inside the label: the icon, the emoji,
@@ -909,8 +922,8 @@ export function renderWhiteboardSvg({
     const opacity=styleByLayer.get(layer??"")?.opacity
     return svg && opacity!==undefined && Number.isFinite(opacity) ? `<g opacity="${n(opacity)}">${svg}</g>`:svg
   }
-  const drawn = shownEdges.flatMap((edge) => {
-    const drawing=drawEdge(edge,placed,palette,lanes.get(edge.id))
+  const drawn = shownEdges.flatMap((edge,index) => {
+    const drawing=drawEdge(edge,placed,palette,index,lanes.get(edge.id))
     return drawing?[{...drawing,line:onLayer(edge.layer,drawing.line),label:onLayer(edge.layer,drawing.label)}]:[]
   })
 

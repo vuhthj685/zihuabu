@@ -72,7 +72,8 @@ import { editTopics,topicFields,structures,type TopicCommand } from "@/lib/white
 import { NODE_SHAPES, SHAPE_LABELS } from "@/lib/whiteboard/shapes"
 import { Settings2, Tag, Paperclip, Palette, ChevronDown, GitBranch, Shapes } from "lucide-react"
 import { InsertMenu,items,ToolRing,type Item,type Point,type Popup,type ToolKey } from "./quick-tools"
-import { useCanvasZoom, ZoomReadout } from "./canvas-zoom"
+import { ConnectorTools } from "./inspector"
+import { useCanvasZoom, ZoomReadout, MIN_ZOOM, MAX_ZOOM } from "./canvas-zoom"
 import { Inspector } from "./inspector"
 import { mediaOnClipboard } from "./media-release"
 import { nodeTypes } from "./nodes"
@@ -197,7 +198,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const [pastedMermaid, setPastedMermaid] = useState<string | null>(null)
   // The node whose name is being typed on the canvas, and the box drawn with
   // Tab a moment ago, which Escape takes away again while it has no name.
-  const [naming, setNaming] = useState<string | null>(null)
+  const [{id:naming, caret}, editName] = useState<{id:string|null;caret?:number}>({id:null})
+  const setNaming = useCallback((id:string|null, caret?:number)=>editName({id,caret}),[])
   const drawn = useRef<string | null>(null)
   // Link cards whose page is still being read.
   const [pendingLinks, setPendingLinks] = useState<ReadonlySet<string>>(new Set())
@@ -470,7 +472,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
 
   // Opening the inspector reduces the usable canvas. Keep the selected
   // shape visible without changing its coordinates or zoom.
-  useCanvasZoom(wrapper, browser, motion === "full")
+  useCanvasZoom(wrapper, browser, motion === "full", preferences.zoomStep)
   const panelOpen = (browser ? !!selectedId && inspectorFor === selectedId : selectedId !== dismissed) && !naming
   const inspecting = panelOpen && selectedNodes.length === 1 ? selectedId : null
   const adjusting = useRef(false)
@@ -616,12 +618,14 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       if(nested.child(node)){selectOnly([]);nested.select(node)}
       else {nested.clear();selectOnly([node])}
     }
+    setConnecting(null);setPanning(false);setPinMode(false)
     setRing({x:p.x+120,y:p.y+120,node,held})
     setToolsOpen(false);setMenu(null);setDrawing(null);setShapeToDraw(null);setInspectorFor(null)
   }
   function showMenu(at:Point|null){
     if(!canEdit||!browser)return
     const b=wrapper.current!.getBoundingClientRect()
+    setConnecting(null);setPanning(false);setPinMode(false)
     setMenu({at,...popupAt(at??{x:b.right-254,y:b.top+60},246,428)})
     setRing(null);setDrawing(null);setShapeToDraw(null);setToolsOpen(false)
   }
@@ -693,7 +697,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const n=nested.nodes.find(n=>n.id===id)?.data.wb
     const bounds=wrapper.current!.getBoundingClientRect()
     const at=ring?{x:ring.x+bounds.left,y:ring.y+bounds.top}:null
-    setRing(null);setDrawing(null);setShapeToDraw(null);setPinMode(false);setPanning(k==="pan")
+    setRing(null);setDrawing(null);setShapeToDraw(null);setPinMode(false);setPanning(k==="pan");setPalette(null)
     setConnecting(k==="connect"?"":null)
     if(k==="more")return showMenu(at)
     if(k==="select")return select(false)
@@ -734,7 +738,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   useLayoutEffect(()=>{handlers.current={openObject,rename,toggleExpansion,patchEdge:nested.patchEdge,patchNode:nested.patchNode,topic,newPage}})
   const actions = useMemo<import("./actions-context").WhiteboardActions>(
     () => ({
-      repository,naming,finishNaming,pendingLinks,
+      repository,naming,caret,finishNaming,pendingLinks,
       patchNode:canExpand?(id,patch)=>handlers.current.patchNode(id,patch):undefined,
       addTopic:canExpand?id=>handlers.current.topic(id,"sub"):undefined,
       findTag:tag=>window.dispatchEvent(new CustomEvent("find-tag",{detail:tag})),
@@ -743,7 +747,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       rename:(id,title)=>handlers.current.rename(id,title),
       toggleExpansion:canExpand?id=>handlers.current.toggleExpansion(id):undefined,
       patchEdge:canExpand?(id,patch)=>handlers.current.patchEdge(id,patch):undefined,
-    }),[repository,naming,finishNaming,pendingLinks,canExpand]
+    }),[repository,naming,caret,finishNaming,pendingLinks,canExpand]
   )
   // Keep the index of references in step with the content (R1.7). Debounced,
   // and keyed on the links alone so moving things around does not trigger it.
@@ -1548,8 +1552,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       action()
     }
 
-    if(browser&&key==="escape"&&(palette||inspectorFor||panning||connecting!==null||menu)){
-      return run(()=>{setInspectorFor(null);setPalette(null);setPanning(false);setConnecting(null);setMenu(null)})
+    if(browser&&key==="escape"&&(palette||inspectorFor||panning||connecting!==null||menu||drawing||shapeToDraw||ring||pinMode)){
+      return run(()=>{setInspectorFor(null);setPalette(null);setPanning(false);setConnecting(null);setMenu(null);setDrawing(null);setShapeToDraw(null);setRing(null);setPinMode(false)})
     }
     if(browser&&canEdit&&key==="/"&&!isModKey(event))return run(()=>showMenu(pointer.current))
     if(browser&&selectedId&&canEdit&&key==="f2")return run(()=>setNaming(selectedId))
@@ -1625,7 +1629,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
         setPinMode(false)
       })
     if (canEdit && documents.readWhiteboard && (key === "p" || key === "x" || key === "l")) {
-      return run(() => setDrawing(key === "p" ? "pen" : key === "x" ? "eraser" : "lasso"))
+      return run(() => chooseTool(key === "p" ? "pen" : key === "x" ? "eraser" : "lasso"))
     }
     if (key === "escape" && selectedNodes.length + selectedEdges.length) run(() => select(false))
     else if (key === "escape") return
@@ -1916,7 +1920,24 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           snapToGrid={snapEnabled}
           snapGrid={[GRID, GRID]}
           onNodeDoubleClick={(event, node) => {
-            if(browser && canName(node) && (event.target as Element).closest("[data-name]")) return setNaming(node.id)
+            const target = event.target as Element
+            if (target.closest("textarea,input,button,select")) return
+            if (browser && canEdit && canName(node)) {
+              const label=target.closest("[data-name]")
+              if(label || !node.data.wb.docId) {
+                const length=node.data.wb.title.length
+                const bounds=(label??target.closest(".react-flow__node"))?.getBoundingClientRect()
+                let offset=bounds && event.clientX<bounds.left+bounds.width/2 ? 0 : length
+                if(label){
+                  const pos=document.caretPositionFromPoint?.(event.clientX,event.clientY)
+                  const range=pos?null:document.caretRangeFromPoint?.(event.clientX,event.clientY)
+                  const part=pos?.offsetNode??range?.startContainer
+                  if(part && label.contains(part) && part.nodeType===Node.TEXT_NODE)
+                    offset=pos?.offset??range?.startOffset??offset
+                }
+                return setNaming(node.id,offset)
+              }
+            }
             const { wb: object } = node.data
             if (object.kind === "link" && object.linkUrl && !object.docId)
               return void window.open(object.linkUrl, "_blank", "noopener,noreferrer")
@@ -1947,12 +1968,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
           // Deleting is done here, so that nodes and arrows go in one step.
           deleteKeyCode={null}
           connectionRadius={24}
-          minZoom={0.1}
-          maxZoom={3}
-          fitView
+          minZoom={browser ? MIN_ZOOM : 0.1}
+          maxZoom={browser ? MAX_ZOOM : 3}
+          fitView={!browser}
           fitViewOptions={FIT_VIEW}
           // Allowed by React Flow's MIT license. The README credits it.
           proOptions={{ hideAttribution: true }}
+          data-tool={panning?"pan":connecting!==null?"connect":undefined}
           data-locked={canEdit ? undefined : ""}
         >
           {/* Drafting paper: a non-photo blue grid that never competes with the ink. */}
@@ -1982,7 +2004,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <rect x={proposal.x} y={proposal.y} width="160" height="64" rx="8" stroke="currentColor" strokeDasharray="6 5" fill="var(--sheet)" fillOpacity=".8"/>
             </svg>
           </ViewportPortal>}
-          {browser&&selectedId&&!panelOpen&&!naming&&!ring&&!menu&&!selectedNodes[0]?.dragging&&<SelectionBar id={selectedNodes[0]?.id}>
+          {browser&&selectedId&&!panelOpen&&!naming&&!ring&&!menu&&!drawing&&!shapeToDraw&&!panning&&connecting===null&&!selectedNodes[0]?.dragging&&<SelectionBar id={selectedNodes[0]?.id} edge={selectedEdges[0]}>
             {canEdit&&selectedNodes[0]&&<>
               {selectedNodes[0].data.wb.topic?<><Tool iconOnly label={translate("Add subtopic")} onClick={()=>topic(selectedId,"sub")}><Plus/></Tool>
               <Tool iconOnly label={translate("Toggle branch")} onClick={()=>topic(selectedId,"fold")}><GitBranch/></Tool></>:
@@ -1993,6 +2015,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <Tool iconOnly label={translate("Color tag")} onClick={()=>chooseTool("tag")}><Tag/></Tool>
               <Tool iconOnly label={translate("Attach a file")} onClick={()=>chooseTool("file")}><Paperclip/></Tool>
             </>}
+            {canEdit&&selection&&"edge" in selection&&
+              <ConnectorTools edge={selection.edge} onChange={patch=>nested.patchEdge(selectedId,patch)}/>}
             <Tool iconOnly label={translate("Object settings")} onClick={()=>setInspectorFor(selectedId)}><Settings2/></Tool>
             {canEdit&&selectedNodes[0]&&<Tool iconOnly label={translate("More actions")} onClick={()=>setPalette(palette==="more"?null:"more")}><ChevronDown/></Tool>}
           </SelectionBar>}
@@ -2019,9 +2043,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               {!selectedNodes[0].data.wb.topic&&<Button variant="ghost" size="sm" onClick={removeSelection}>{translate("Delete")}</Button>}
              </>}
              </div></Panel>}
-          {(shapeToDraw||panning||connecting!==null||drawing)&&canEdit&&<Panel position="top-center" className="!top-14 !z-30"><Button variant="outline" size="sm" onClick={()=>chooseTool("select")}>
-            {translate(connecting!==null?connecting?"Click the next shape":"Click the first shape":shapeToDraw?"Drag or click to place. Escape cancels.":"Switch to select")} ×
-          </Button></Panel>}
+          {(shapeToDraw||panning||connecting!==null||drawing)&&canEdit&&<Panel position="top-center" className="!top-14 !z-30">
+            <Button variant="outline" size="sm" onClick={()=>chooseTool("select")} title={translate("Escape to cancel")}>
+              <strong role="status">{translate(connecting!==null?"Connect":panning?"Pan":drawing==="pen"?"Pen":drawing==="eraser"?"Eraser":drawing==="lasso"?"Lasso":shapeToDraw==="text"?"Text":SHAPE_LABELS[outline])}</strong>
+              <span className="hidden sm:inline">{translate(connecting!==null?connecting?"Click the next shape":"Click the first shape":shapeToDraw?"Click to place, drag to resize":drawing==="pen"?"Drag to draw":drawing==="eraser"?"Drag across strokes to erase":drawing==="lasso"?"Draw around objects to select":"Drag to pan")}</span>
+              <span aria-label={translate("Exit tool")}>×</span>
+            </Button>
+          </Panel>}
           <Controls showInteractive={false} fitViewOptions={FIT_VIEW}>{browser && <ZoomReadout/>}</Controls>
           {shortcutsOpen && (
             // Beside the zoom buttons, clear of the tools and the panel.
@@ -2082,12 +2110,12 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                 <Button size="icon-sm" variant="ghost" aria-label={translate("Mini Map")} aria-pressed={mapOpen} onClick={() => setMapOpen(!mapOpen)}><MapIcon /></Button>
                 <Button size="icon-sm" variant="ghost" aria-label={translate("Floating endpoint")} aria-pressed={pinMode}
                   title={translate("Drag a connection onto the canvas to place a floating endpoint.")}
-                  onClick={() => { setDrawing(null); setShapeToDraw(null); setPinMode(!pinMode) }}><CircleDot /></Button>
+                  onClick={() => { chooseTool("select"); setPinMode(!pinMode) }}><CircleDot /></Button>
                 {(["pen", "eraser", "lasso"] as const).map((mode) => {
                   const Icon = mode === "pen" ? Pencil : mode === "eraser" ? Eraser : Lasso
                   return <Button key={mode} size="icon-sm" variant={drawing === mode ? "outline" : "ghost"}
                     aria-label={translate(mode === "pen" ? "Pen" : mode === "eraser" ? "Eraser" : "Lasso")}
-                    aria-pressed={drawing === mode} onClick={() => { setShapeToDraw(null); setDrawing(drawing === mode ? null : mode) }}><Icon /></Button>
+                    aria-pressed={drawing === mode} onClick={() => chooseTool(drawing===mode?"select":mode)}><Icon /></Button>
                 })}
                 {drawing === "pen" && <div className="pen-options flex items-center gap-1">
                   <select aria-label={translate("Pen color")} value={brushColor} onChange={(event) => setBrushColor(event.target.value as ColorKey)} className="rounded bg-sheet text-xs">
@@ -2165,14 +2193,13 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             </Panel>
           )}
           {(drawing || shapeToDraw) && canEdit && <DrawingSurface mode={shapeToDraw ? "shape" : drawing!} color={brushColor} width={brushWidth}
-            add={wb.addInk} draw={(first, last) => {
+            key={shapeToDraw??drawing} shape={outline} kind={shapeToDraw}
+            openRing={preferences.toolStyle==="ring"?at=>showRing(at):undefined}
+            add={wb.addInk} draw={(center,width,height) => {
               if (!shapeToDraw) return
-              const defaults = DEFAULT_SIZE[shapeToDraw]
-              const tiny=Math.hypot(last.x-first.x,last.y-first.y)<5
-              const width = tiny?defaults.width??160:Math.max(shapeToDraw==="plain"?48:100,Math.min(2400, Math.abs(last.x - first.x)))
-              const height = tiny?defaults.height??64:Math.max(40,Math.min(2400,Math.abs(last.y - first.y)))
-              const key=wb.addNode(shapeToDraw,tiny?first:{x:Math.min(first.x,last.x)+width/2,y:Math.min(first.y,last.y)+height/2},
-                {width,height:defaults.height===undefined?undefined:height,title:preferences.defaultName||translate(shapeToDraw==="text"?"Text":"Box"),shape:outline})
+              fittedFor.current=context.whiteboardId
+              const key=wb.addNode(shapeToDraw,center,
+                {width,height:shapeToDraw==="text"?undefined:height,title:preferences.defaultName||translate(shapeToDraw==="text"?"Text":"Box"),shape:outline})
               focusNew(key)
               setShapeToDraw(null)
             }} erase={(ids) => { if (ids.length) wb.removeObjects(ids) }}
@@ -2235,16 +2262,21 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   )
 }
 
-function SelectionBar({id,children}:{id?:string;children:React.ReactNode}){
+function SelectionBar({id,edge,children}:{id?:string;edge?:FlowEdge;children:React.ReactNode}){
  const position=useStore(s=>{
   const node=id?s.nodeLookup.get(id):undefined
   const [x,y,k]=s.transform
-  const center=node?x+(node.internals.positionAbsolute.x+(node.measured.width??0)/2)*k:s.width/2
-  const top=node?y+node.internals.positionAbsolute.y*k:0
-  return [Math.min(Math.max(6,center-132),Math.max(6,s.width-274)),Math.max(64,Math.min(s.height-110,top-56))].join(",")
+  const source=edge?s.nodeLookup.get(edge.source):undefined
+  const target=edge?s.nodeLookup.get(edge.target):undefined
+  const mid=(n:NonNullable<typeof node>)=>n.internals.positionAbsolute.x+(n.measured.width??0)/2
+  const center=node?x+mid(node)*k:source&&target?x+(mid(source)+mid(target))*k/2:s.width/2
+  const top=node?y+node.internals.positionAbsolute.y*k:source&&target?
+    y+Math.min(source.internals.positionAbsolute.y,target.internals.positionAbsolute.y)*k:0
+  const half=id?132:150
+  return [Math.min(Math.max(6,center-half),Math.max(6,s.width-half*2-10)),Math.max(64,Math.min(s.height-110,top-56))].join(",")
  })
  const [left,top]=position.split(",").map(Number)
- return <div role="toolbar" data-selection-tools="" className="absolute z-30 flex max-w-full items-center rounded-xl border border-rule bg-sheet p-1 shadow-md" style={{left,top}}>{children}</div>
+ return <div role="toolbar" data-selection-tools="" className="absolute z-30 flex max-w-[calc(100%-12px)] flex-wrap items-center rounded-xl border border-rule bg-sheet p-1 shadow-md" style={{left,top}}>{children}</div>
 }
 
 function Tool({

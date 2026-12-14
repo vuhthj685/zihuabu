@@ -347,6 +347,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
             layer: layer === baseLayer ? null : layer,
             sourceHandle: connection.sourceHandle,
             targetHandle: connection.targetHandle,
+            fixedSides: Boolean(connection.sourceHandle || connection.targetHandle),
             shape,
             stroke: "solid",
             direction: "forward",

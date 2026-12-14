@@ -1,3 +1,18 @@
+// Shared by the editable diagram and the static SVG renderer. The tip is at
+// the origin; the connector arrives from the left.
+export const capPaths = {
+  triangle: "M0 0L-8 -5L-8 5Z",
+  open: "M-8 -5L0 0L-8 5",
+  diamond: "M0 0L-6 -4L-12 0L-6 4Z",
+  dot: "M0 0A4 4 0 1 0 -8 0A4 4 0 1 0 0 0",
+  bar: "M0 -6V6"
+}
+export function lineMaskBox(points:Point[]) {
+  const xs = points.map(p=>p.x), ys=points.map(p=>p.y)
+  const x=Math.min(...xs)-128, y=Math.min(...ys)-128
+  return {x,y,width:Math.max(...xs)+128-x,height:Math.max(...ys)+128-y}
+}
+
 type Point = { x: number; y: number }
 type Box = Point & { width: number; height: number }
 type Side = "left" | "right" | "top" | "bottom"

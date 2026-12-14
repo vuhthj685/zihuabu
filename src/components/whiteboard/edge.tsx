@@ -12,9 +12,9 @@ import {
   type EdgeProps,
 } from "@xyflow/react"
 
-import { useState } from "react"
+import { useId, useState } from "react"
 
-import { orthogonalPoints, polyline } from "@/lib/whiteboard/edge-path"
+import { capPaths, lineMaskBox, orthogonalPoints, polyline } from "@/lib/whiteboard/edge-path"
 import type { FlowNode } from "@/lib/whiteboard/use-whiteboard"
 import { iconLabel, iconNode } from "@/lib/whiteboard/icons"
 import { COLORS } from "@/lib/whiteboard/schema"
@@ -113,24 +113,46 @@ export function WhiteboardEdge({
     return { ...handle, index, shift }
   })
 
+  const uid=useId().replace(/[^a-zA-Z0-9_-]/g,"")
+  const color=!wb || wb.color==="default"?"var(--graphite)":COLORS[wb.color].stroke
+  const thickness=wb?.lineWidth??1.5
+  const doubled=wb?.stroke==="double"
+  const gap=Math.max(2,thickness)
+  const bounds=doubled?lineMaskBox([from,...(route?.length?route:auto??[]),to]):null
+  const size=(wb?.arrowSize??14)*Math.max(1,thickness/3)
+  const styleFor=(side:"start"|"end")=>wb?.[side==="start"?"startStyle":"endStyle"]??"triangle"
+  const custom=!!(wb?.startStyle||wb?.endStyle||wb?.lineWidth||doubled)
+  const endpoint=(side:"start"|"end")=>{
+    const enabled=side==="start"?markerStart:markerEnd
+    return enabled&&custom?"url(#"+uid+side+")":enabled
+  }
   return (
     <>
-      <BaseEdge
-        path={path}
-        markerStart={markerStart}
-        markerEnd={markerEnd}
-        interactionWidth={24}
-        style={{
-          stroke: selected
-            ? "var(--cobalt)"
-            : !wb || wb.color === "default"
-              ? "var(--graphite)"
-              : COLORS[wb.color].stroke,
-          strokeWidth: selected ? 2.25 : 1.5,
-          strokeDasharray: wb?.stroke === "dotted" ? "2 6" : wb?.stroke === "dashed" ? "8 5" : undefined,
-          strokeLinecap: wb?.stroke === "dotted" ? "round" : undefined,
-        }}
-      />
+      {selected&&<path d={path} fill="none" stroke="var(--cobalt)" strokeOpacity=".16" strokeWidth={(doubled?2*thickness+gap:thickness)+6} pointerEvents="none"/>}
+      {custom&&<defs>
+        {(["start","end"] as const).map(side=>{
+          const type=styleFor(side)
+          return <marker key={side} id={uid+side} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
+            viewBox="-13 -7 14 14" refX="0" refY="0" markerWidth={size} markerHeight={size}>
+            <path d={capPaths[type]} fill={type==="bar"||type==="open"?"none":color} stroke={color} strokeWidth="1.5" strokeLinejoin="round"/>
+          </marker>
+        })}
+        {bounds&&<mask id={uid+"rails"} maskUnits="userSpaceOnUse" {...bounds}>
+          <rect {...bounds} fill="white"/>
+          <path d={path} stroke="black" strokeWidth={gap} fill="none" strokeLinejoin="round"/>
+        </mask>}
+      </defs>}
+      <g opacity={wb?.lineOpacity??1}>
+        <BaseEdge path={path} markerStart={doubled?undefined:endpoint("start")} markerEnd={doubled?undefined:endpoint("end")} interactionWidth={24}
+          style={{
+            stroke: color, strokeWidth: doubled?2*thickness+gap:thickness,
+            mask: doubled?"url(#"+uid+"rails)":undefined,
+            strokeDasharray: wb?.stroke==="dotted"?"1 "+(4+thickness):wb?.stroke==="dashed"?"8 5":undefined,
+            strokeLinecap: wb?.stroke==="dotted"?"round":undefined,strokeLinejoin:"round"
+          }}/>
+        {doubled&&<path d={path} stroke="transparent" fill="none" pointerEvents="none"
+          markerStart={endpoint("start")} markerEnd={endpoint("end")}/>}
+      </g>
       {selected && patchEdge && (
         <EdgeLabelRenderer>
           {stored.map((point, index) => (
