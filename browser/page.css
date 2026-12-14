@@ -51,8 +51,6 @@
   --dy: 0px;
   z-index: 8;
   opacity: 0 !important;
-  border-color: transparent !important;
-  background: transparent !important;
 }
 .canvas-port.react-flow__handle-top { --dy: -13px; }
 .canvas-port.react-flow__handle-bottom { --dy: 13px; }
@@ -81,4 +79,7 @@
 
 .react-flow:has([data-drawing="eraser"]) [data-ink-hit] { pointer-events: stroke; }
 .react-flow .react-flow__node:not(:hover):not(:focus-visible) .canvas-port:not(.connectingfrom,.connectingto,.valid)::after { pointer-events: none; }
-.react-flow .canvas-port[class] { background-color: transparent !important; border-color: transparent !important; }
+/* Override the shared editor's important utility colors in the same layer. */
+@layer utilities {
+  .react-flow .canvas-port[class] { background-color: transparent !important; border-color: transparent !important; }
+}

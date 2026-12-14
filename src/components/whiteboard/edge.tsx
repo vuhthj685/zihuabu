@@ -14,7 +14,7 @@ import {
 
 import { useId, useState } from "react"
 
-import { capPaths, lineMaskBox, orthogonalPoints, polyline } from "@/lib/whiteboard/edge-path"
+import { BACKWARD_CURVATURE, capPaths, lineMaskBox, orthogonalPoints, polyline } from "@/lib/whiteboard/edge-path"
 import type { FlowNode } from "@/lib/whiteboard/use-whiteboard"
 import { iconLabel, iconNode } from "@/lib/whiteboard/icons"
 import { COLORS } from "@/lib/whiteboard/schema"
@@ -62,7 +62,7 @@ export function WhiteboardEdge({
   const line = route?.length ? polyline([from, ...route, to]) : auto ? polyline(auto) : null
   const [path, labelX, labelY] = line ? [line.path, line.label.x, line.label.y]
     : wb?.shape === "straight" ? getStraightPath(geometry)
-    : wb?.shape === "step" ? getSmoothStepPath({ ...geometry, borderRadius: 0 }) : getBezierPath(geometry)
+    : wb?.shape === "step" ? getSmoothStepPath({ ...geometry, borderRadius: 0 }) : getBezierPath({ ...geometry, curvature: BACKWARD_CURVATURE })
 
   function dragRoute(
     event: React.PointerEvent<HTMLButtonElement>,

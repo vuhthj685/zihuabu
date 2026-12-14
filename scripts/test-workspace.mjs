@@ -171,7 +171,7 @@ export async function testWorkspace(browser, url, errors) {
     )
   }
   await boxAt("外部观测", 940, 430)
-  await boxAt("其他个体", 490, 570)
+  await boxAt("其他个体", 490, 284)
   const from = node("外部观测"),
     to = node("其他个体")
   const port = from.locator("[data-handleid=bottom]")
@@ -181,6 +181,7 @@ export async function testWorkspace(browser, url, errors) {
   }
   await from.hover()
   await expect(port).toHaveCSS("opacity", "1")
+  await expect(port).toHaveCSS("background-color", "rgba(0, 0, 0, 0)")
   const [x, y] = await centerOf(port)
   // The small circular icon has a larger square target, including its corners.
   for (const dx of [-11, 11]) {
@@ -206,6 +207,13 @@ export async function testWorkspace(browser, url, errors) {
     return Math.hypot(a - cx, b - cy)
   }
   await expect.poll(offset).toBeLessThan(8)
+  // The destination is above and to the left. The returning curve must
+  // clear the bottom-left corner instead of cutting through the source.
+  const sourceBox = await from.boundingBox()
+  for (let i = 1; i <= 30; i++) {
+    const [px, py] = await pointAt(i / 100)
+    if (px >= sourceBox.x) assert.ok(py >= sourceBox.y + sourceBox.height, "curve crossed the source")
+  }
   await page.mouse.click(...(await pointAt(0.4)))
   await click("双向箭头", tools)
   await expect(button("双向箭头", tools)).toHaveAttribute("aria-pressed", "true")

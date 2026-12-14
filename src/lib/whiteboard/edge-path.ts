@@ -7,6 +7,10 @@ export const capPaths = {
   dot: "M0 0A4 4 0 1 0 -8 0A4 4 0 1 0 0 0",
   bar: "M0 -6V6"
 }
+// Allow a curve leaving a manually chosen side to turn back without grazing
+// the corner of the box. React Flow only uses curvature for backward bends.
+export const BACKWARD_CURVATURE = 0.55
+
 export function lineMaskBox(points:Point[]) {
   const xs = points.map(p=>p.x), ys=points.map(p=>p.y)
   const x=Math.min(...xs)-128, y=Math.min(...ys)-128

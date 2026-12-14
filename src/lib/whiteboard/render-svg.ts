@@ -1,6 +1,6 @@
 import {blockText} from "./content"
 import { attachmentFormat } from "./media"
-import { capPaths, lineMaskBox, orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
+import { BACKWARD_CURVATURE, capPaths, lineMaskBox, orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
 import { visibleInLayers, type Layer } from "./layers"
 
 import type { ProjectSource } from "@/lib/github/source"
@@ -629,7 +629,7 @@ function splineRoute(from: Point, fromSide: Side, to: Point, toSide: Side): Rout
   const control = (at: Point, side: Side, other: Point): Point => {
     const normal = NORMALS[side]
     const distance = (other.x - at.x) * normal.x + (other.y - at.y) * normal.y
-    const offset = distance >= 0 ? distance / 2 : 0.25 * 25 * Math.sqrt(-distance)
+    const offset = distance >= 0 ? distance / 2 : BACKWARD_CURVATURE * 25 * Math.sqrt(-distance)
     return { x: at.x + normal.x * offset, y: at.y + normal.y * offset }
   }
   const c1 = control(from, fromSide, to)
