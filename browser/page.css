@@ -44,42 +44,159 @@
 .react-flow[data-tool="connect"] :is(.react-flow__pane,.react-flow__node) { cursor: crosshair; }
 .react-flow[data-tool="connect"] .react-flow__node:hover { outline: 2px solid var(--cobalt); }
 
-/* Keep React Flow's measured anchor unchanged. Enlarge the outward-facing
-   hit target in screen pixels, without swallowing clicks inside the box. */
+/* The handle's real bounds stay on the shape. Only the screen-space hit
+   area extends outside, leaving resizing and text selection accessible. */
 .react-flow .canvas-port {
   --dx: 0px;
   --dy: 0px;
   z-index: 8;
   opacity: 0 !important;
 }
-.canvas-port.react-flow__handle-top { --dy: -13px; }
-.canvas-port.react-flow__handle-bottom { --dy: 13px; }
-.canvas-port.react-flow__handle-left { --dx: -13px; }
-.canvas-port.react-flow__handle-right { --dx: 13px; }
-.react-flow:not([data-tool]) .react-flow__node:is(:hover,:focus-visible) .canvas-port,
+.canvas-port.react-flow__handle-top { --dy: -15px; }
+.canvas-port.react-flow__handle-bottom { --dy: 15px; }
+.canvas-port.react-flow__handle-left { --dx: -15px; }
+.canvas-port.react-flow__handle-right { --dx: 15px; }
+.react-flow:not([data-tool]) .react-flow__node:is(:hover,:focus-visible,.selected) .canvas-port:not([data-occupied]),
 .react-flow .canvas-port:is(.connectingfrom,.connectingto,.valid) { opacity: 1 !important; }
-.react-flow .canvas-port::after {
-  content: "+";
-  display: grid;
-  place-items: center;
+.react-flow .canvas-port::before, .react-flow .canvas-port::after {
+  content: "";
   position: absolute;
-  width: 28px;
-  height: 28px;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%) scale(var(--port-scale,1)) translate(var(--dx),var(--dy));
-  color: white;
-  font: 600 14px/1 system-ui;
-  background: radial-gradient(circle closest-side, var(--cobalt) 58%, var(--sheet) 61% 69%, transparent 72%);
 }
-.react-flow .canvas-port:is(:hover,.connectingfrom,.connectingto,.valid)::after {
-  background: radial-gradient(circle closest-side, var(--cobalt) 73%, var(--sheet) 76% 85%, transparent 88%);
+.react-flow .canvas-port::after { width: 30px; height: 30px; cursor: crosshair; }
+.react-flow .canvas-port::before {
+  pointer-events: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #aac2fc;
+  box-shadow: 0 0 0 1px var(--sheet);
+}
+.react-flow[data-motion="full"] .canvas-port::before { transition: background-color .12s, box-shadow .12s; }
+.react-flow .canvas-port:is(:hover,.connectingfrom,.connectingto,.valid)::before {
+  background: #346bfa;
+  box-shadow: 0 0 0 1.5px var(--sheet), 0 0 0 6px rgb(51 112 255 / .14);
 }
 .react-flow .react-flow__node:has(textarea:focus) .canvas-port { visibility: hidden; }
-
+.react-flow .react-flow__node:not(:hover,:focus-visible,.selected) .canvas-port:not(.connectingfrom,.connectingto,.valid)::after { pointer-events: none; }
+/* When the side already has a connector, reveal its port on approach only.
+   Keep the drag target large without permanently painting over an arrow. */
+.react-flow .canvas-port[data-occupied]:not(.connectingfrom,.connectingto,.valid)::before {
+  background: var(--sheet); box-shadow:0 0 0 1.5px #4079fb;
+}
+.react-flow .canvas-port[data-occupied]:hover { opacity:1 !important; }
+.react-flow:has(.react-flow__edge.selected) .canvas-port[data-occupied]:not(.connectingto,.valid) { pointer-events:none !important; }
 .react-flow:has([data-drawing="eraser"]) [data-ink-hit] { pointer-events: stroke; }
-.react-flow .react-flow__node:not(:hover):not(:focus-visible) .canvas-port:not(.connectingfrom,.connectingto,.valid)::after { pointer-events: none; }
-/* Override the shared editor's important utility colors in the same layer. */
+.react-flow .edge-end { fill: var(--sheet); stroke: #4079fb; stroke-width: 1.7px; vector-effect: non-scaling-stroke; pointer-events: none; r: calc(3.5px * var(--port-scale,1)); }
+.react-flow .edge-joint { transform: translate(-50%, -50%) scale(var(--port-scale,1)) !important; }
+.react-flow .edge-joint::after { content:""; position:absolute; inset:-7px; }
+.react-flow .edge-joint:hover { box-shadow: 0 0 0 4px rgb(51 112 255 / .16); }
 @layer utilities {
   .react-flow .canvas-port[class] { background-color: transparent !important; border-color: transparent !important; }
+  .react-flow .edge-joint[class] { background-color:#4079fb; border:1px solid var(--sheet); width:8px; height:8px; }
+  .react-flow .react-flow__resize-control.handle[class] {
+    background: var(--sheet) !important;
+    border: 1.2px solid #477ffa !important;
+    width: 7px !important; height: 7px !important;
+  }
+  .react-flow .react-flow__resize-control.handle:not(.left,.right),
+  .react-flow .react-flow__resize-control.handle:not(.top,.bottom) { opacity:0; }
+  .react-flow .react-flow__resize-control.handle:hover { opacity:1; }
 }
+
+[data-selection-tools], [data-selection-popup] {
+  position: absolute;
+  visibility: hidden;
+  color: var(--ink);
+  background: var(--sheet);
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px rgb(70 84 112 / .10),0 2px 5px rgb(28 38 60 / .07),0 6px 18px rgb(28 38 60 / .09);
+  padding: 4px;
+  font-size: 12px;
+  user-select: none;
+  pointer-events: auto;
+}
+[data-selection-tools] {
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: calc(100% - 20px);
+  gap: 1px;
+}
+[data-selection-tools] button {
+  display: flex;
+  align-items:center;
+  justify-content:center;
+  gap:4px;
+  padding:0 6px;
+  border-radius:5px;
+  cursor:pointer;
+  height:30px;
+  min-width:30px;
+  color:inherit;
+  outline-offset:-2px;
+  font-size:12px;
+  white-space:nowrap;
+  font-weight:400;
+}
+[data-selection-tools] > button {width:auto; padding:0 5px;gap:1px}
+[data-selection-tools] > i {width:1px;height:16px;background:var(--rule); margin:0 3px}
+[data-selection-tools] button:hover { background:color-mix(in srgb,var(--graphite) 9%,transparent); }
+[data-selection-tools] button:focus-visible { outline:2px solid #719bff; }
+[data-selection-tools] button:is([aria-pressed="true"],[aria-expanded="true"]) {
+  background:color-mix(in srgb,#3370ff 11%,transparent);
+  color: #3370ff;
+}
+[data-selection-tools] .line-color { width:16px;height:16px;border:3px solid; border-radius:50%; margin:0 2px }
+[data-selection-popup] {
+  z-index:1;
+  max-height:min(320px,55dvh);
+  max-width:min(260px,calc(100vw - 20px));
+  overflow:auto;
+  overscroll-behavior:contain;
+  width:max-content;
+  min-width:145px;
+  padding:5px;
+}
+.react-flow[data-motion="full"] [data-selection-popup] { animation: menu-in .13s ease-out; }
+@keyframes menu-in {from {opacity:0} to {opacity:1}}
+[data-selection-popup] > button {width:100%;justify-content:flex-start;gap:9px; padding:0 9px; height:32px}
+[data-selection-popup] > button[aria-pressed] svg:last-child:not(:first-child),
+[data-selection-popup="options"] > button[aria-pressed] svg {margin-left:auto}
+[data-selection-popup] hr {border-color:var(--rule);margin:5px}
+[data-selection-popup] strong {font-size:12px;color:var(--graphite);font-weight:500;display:block;margin:8px 5px 5px;}
+[data-selection-popup] strong:first-child {margin-top:2px}
+[data-selection-popup="shape"], .swatches {display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
+[data-selection-popup="shape"] > button {height:39px;justify-content:center}
+[data-selection-popup="ink"], [data-selection-popup="path"] {width:226px;padding:9px}
+[data-selection-popup="color"] {min-width:0;width:136px;padding:8px}
+
+.swatches button span {width:20px;height:20px;border-radius:50%;border:1px solid rgb(80 85 100 / .10)}
+.swatches button[aria-pressed="true"] span {box-shadow:0 0 0 2px var(--sheet),0 0 0 3.5px #3370ff}
+[data-selection-popup] .line-grid {display:flex;gap:3px}
+[data-selection-popup] .line-grid button {flex:1;min-width:0;padding:0 2px}
+[data-selection-popup] form {display:flex;gap:4px}
+[data-selection-popup] input {width:178px;color:var(--ink);padding:0 7px;outline:none;background:transparent;user-select:text}
+[data-selection-popup] form button {color:#3370ff}
+
+.react-flow .shape-selection { stroke:#4985ff; stroke-width:1.25; vector-effect:non-scaling-stroke; }
+.react-flow .react-flow__node.selected:has(.shape-selection) .react-flow__resize-control.line { border-color:transparent !important; }
+[data-selection-popup="tips"][data-compact] {
+  display:grid;grid-template-columns:repeat(3,1fr);gap:3px;
+  width:162px;
+}
+[data-selection-popup="tips"][data-compact] button {font-size:0; gap:0; justify-content:center; padding:0;}
+[data-selection-popup="tips"][data-compact] button > svg:nth-of-type(2) {display:none}
+
+.react-flow__node.selected [data-shape="rectangle"] {stroke: #4985ff;stroke-width:1.4;vector-effect:non-scaling-stroke}
+.react-flow__node.selected [data-shape="rectangle"] ~ .shape-selection {display:none}
+[data-selection-tools] button:disabled {opacity:.45;cursor:default}
+
+[data-selection-popup="ink"] {width:252px;}
+[data-selection-popup="ink"] .swatches {grid-template-columns:repeat(9,minmax(0,1fr));gap:1px}
+[data-selection-popup="ink"] .swatches button {min-width:0;padding:0;}
+[data-selection-popup="ink"] .swatches span {width:17px;height:17px}
+[data-selection-popup] {scrollbar-width:thin}

@@ -121,19 +121,19 @@ export function WhiteboardEdge({
   const bounds=doubled?lineMaskBox([from,...(route?.length?route:auto??[]),to]):null
   const size=(wb?.arrowSize??14)*Math.max(1,thickness/3)
   const styleFor=(side:"start"|"end")=>wb?.[side==="start"?"startStyle":"endStyle"]??"triangle"
-  const custom=!!(wb?.startStyle||wb?.endStyle||wb?.lineWidth||doubled)
+  const markerSpace=useStore(s=>selected?4.5/s.transform[2]:0)
+  const custom=!!(selected||wb?.startStyle||wb?.endStyle||wb?.lineWidth||doubled)
   const endpoint=(side:"start"|"end")=>{
     const enabled=side==="start"?markerStart:markerEnd
     return enabled&&custom?"url(#"+uid+side+")":enabled
   }
   return (
     <>
-      {selected&&<path d={path} fill="none" stroke="var(--cobalt)" strokeOpacity=".16" strokeWidth={(doubled?2*thickness+gap:thickness)+6} pointerEvents="none"/>}
       {custom&&<defs>
         {(["start","end"] as const).map(side=>{
           const type=styleFor(side)
           return <marker key={side} id={uid+side} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
-            viewBox="-13 -7 14 14" refX="0" refY="0" markerWidth={size} markerHeight={size}>
+            viewBox="-13 -7 14 14" refX={markerSpace*14/size} refY="0" markerWidth={size} markerHeight={size}>
             <path d={capPaths[type]} fill={type==="bar"||type==="open"?"none":color} stroke={color} strokeWidth="1.5" strokeLinejoin="round"/>
           </marker>
         })}
@@ -153,18 +153,22 @@ export function WhiteboardEdge({
         {doubled&&<path d={path} stroke="transparent" fill="none" pointerEvents="none"
           markerStart={endpoint("start")} markerEnd={endpoint("end")}/>}
       </g>
+      {selected && patchEdge && <g className="edge-endpoints" pointerEvents="none">
+        <circle className="edge-end" cx={sourceX} cy={sourceY}/>
+        <circle className="edge-end" cx={targetX} cy={targetY}/>
+      </g>}
       {selected && patchEdge && (
         <EdgeLabelRenderer>
           {stored.map((point, index) => (
             <button key={index} type="button" aria-label={translate("Move turning point")}
-              className="nodrag nopan pointer-events-auto absolute size-2.5 rounded-sm bg-cobalt ring-1 ring-sheet"
+              className="edge-joint nodrag nopan pointer-events-auto absolute size-2.5 rounded-sm bg-cobalt ring-1 ring-sheet"
               style={{ left: point.x, top: point.y, transform: "translate(-50%,-50%)", zIndex: 9 }}
               onPointerDown={(event) => movePoint(event, index, false)}
               onDoubleClick={() => patchEdge(id, { points: stored.filter((_, i) => i !== index) })} />
           ))}
           {stored.length < 64 && segments.map((point) => (
             <button key={point.index} type="button" aria-label={translate(point.shift ? "Move line segment" : "Drag to add a turning point")}
-              className="nodrag nopan pointer-events-auto absolute size-2 rounded-full border border-cobalt bg-sheet"
+              className="edge-joint nodrag nopan pointer-events-auto absolute size-2 rounded-full border border-cobalt bg-sheet"
               style={{ left: point.x, top: point.y + (labelled && !stored.length ? 13 : 0), transform: "translate(-50%,-50%)", zIndex: 8 }}
               onPointerDown={(event) => {
                 const { shift, index } = point

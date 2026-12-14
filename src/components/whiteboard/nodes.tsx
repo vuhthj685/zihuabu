@@ -2,7 +2,7 @@
 
 import { ChevronDown } from "lucide-react"
 import { useTranslations } from "@/lib/i18n/client"
-import { Handle, NodeResizer, Position, useStore, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
+import { Handle, NodeResizer, Position, useNodeConnections, useNodeId, useStore, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
 import { Code, Download, ExternalLink, FileText, Globe, ImageIcon, ImageOff, Play, Video, Workflow } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
@@ -26,11 +26,15 @@ import { WhiteboardIcon } from "./icon"
 // outline of a shape whose sides are not the sides of its box; an edge ends
 // where its handle is.
 function Handles({ visible, anchors }: { visible: boolean; anchors?: Record<Side, Point> }) {
+  const id = useNodeId()
+  const connected = useNodeConnections()
+  const occupied = new Set(connected.map(c => c.source === id ? c.sourceHandle : c.targetHandle))
   return (
     <>
       {(["top", "right", "bottom", "left"] as const).map((side) => (
         <Handle
           key={side}
+          data-occupied={occupied.has(side)?"":undefined}
           id={side}
           type="source"
           position={Position[(side[0].toUpperCase() + side.slice(1)) as keyof typeof Position]}
@@ -340,6 +344,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
           ))}
         <path
           d={geometry.outline}
+          data-shape={wb.shape}
           fill={color.fill}
           stroke={stroke}
           strokeLinejoin="round"
@@ -349,6 +354,7 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
         {geometry.detail && <path d={geometry.detail} fill="none" stroke={stroke} />}
         {selected && (
           <path
+            className="shape-selection"
             d={shapeGeometry(wb.shape, ringBox(wb.shape, size)).outline}
             fill="none"
             stroke="var(--cobalt)"

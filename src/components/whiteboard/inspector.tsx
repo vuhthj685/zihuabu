@@ -367,45 +367,6 @@ function EndpointControls({edge,onChange}:LineProps){
   </div>
 }
 
-export function ConnectorTools({edge,onChange}:LineProps){
-  const t=useTranslations()
-  const buttons=[["forward","Forward arrow","→"],["both","Both ends","↔"],["reverse","Reverse arrow","←"],["none","No arrows","—"]] as const
-  const css="h-8 max-w-20 rounded border border-rule bg-sheet text-xs"
-  return <>
-    {buttons.map(([value,label,symbol])=>
-      <button key={value} type="button" title={t(label)} aria-label={t(label)} aria-pressed={value===edge.direction}
-        className="size-8 shrink-0 rounded-md text-lg hover:bg-paper aria-pressed:bg-cobalt/10 aria-pressed:text-cobalt"
-        onClick={()=>onChange({direction:value})}>{symbol}</button>)}
-    <select className={css} value={edge.shape} aria-label={t("Connector path")}
-      onChange={e=>onChange({shape:e.target.value as WbEdge["shape"],points:[]})}>
-      <option value="straight">{t("Straight")}</option>
-      <option value="spline">{t("Curved")}</option>
-      <option value="step">{t("Angled")}</option>
-    </select>
-    <select className={css} value={edge.stroke} aria-label={t("Stroke")}
-      onChange={e=>onChange({stroke:e.target.value as WbEdge["stroke"]})}>
-      <option value="solid">{t("Solid")}</option>
-      <option value="dashed">{t("Dashed line")}</option>
-      <option value="dotted">{t("Dotted line")}</option>
-      <option value="double">{t("Double line")}</option>
-    </select>
-    <Popover>
-      <PopoverTrigger render={<Button variant="ghost" size="icon-sm" title={t("Connector style")} aria-label={t("Connector style")}><Paintbrush/></Button>}/>
-      <PopoverContent data-whiteboard-menu="" aria-label={t("Connector style")} className="max-h-[min(28rem,var(--available-height))] w-72 overflow-auto">
-        <EndpointControls edge={edge} onChange={onChange}/>
-        <ColorField value={edge.color} onChange={color=>onChange({color})}/>
-        <label className="flex items-center justify-between text-xs">{t("Arrow size")}
-          <select className={css} value={edge.arrowSize??14} onChange={e=>onChange({arrowSize:Number(e.target.value)})}>
-            <option value={10}>{t("Small")}</option><option value={14}>{t("Medium")}</option><option value={20}>{t("Large")}</option>
-          </select>
-        </label>
-        {(edge.sourceHandle||edge.targetHandle)&&
-          <Button size="sm" variant="outline" onClick={()=>onChange({fixedSides:!edge.fixedSides})}>{t(edge.fixedSides?"Use automatic endpoints":"Restore original endpoints")}</Button>}
-      </PopoverContent>
-    </Popover>
-  </>
-}
-
 function EdgeStyle({ edge, onChange }: { edge: WbEdge; onChange: (patch: Partial<Omit<WbEdge, "id">>) => void }) {
   const translate = useTranslations()
 

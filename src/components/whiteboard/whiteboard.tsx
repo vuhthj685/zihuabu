@@ -8,7 +8,7 @@ import {
   BackgroundVariant,
   ConnectionMode,
   Controls,
-  MiniMap, useStore,
+  MiniMap,
   Panel,
   ReactFlow,
   ReactFlowProvider,
@@ -69,10 +69,11 @@ import { edgeTypes } from "./edge"
 import { HintBar, isModKey, KEYS, type HintState } from "./hint-bar"
 import { freeSpot } from "@/lib/whiteboard/content"
 import { editTopics,topicFields,structures,type TopicCommand } from "@/lib/whiteboard/topics"
-import { NODE_SHAPES, SHAPE_LABELS } from "@/lib/whiteboard/shapes"
-import { Settings2, Tag, Paperclip, Palette, ChevronDown, GitBranch, Shapes } from "lucide-react"
+import { NODE_SHAPES, SHAPE_LABELS, shapeGeometry } from "@/lib/whiteboard/shapes"
+import { Settings2, Check, Tag, Paperclip, Palette, Ellipsis, GitBranch, Shapes } from "lucide-react"
 import { InsertMenu,items,ToolRing,type Item,type Point,type Popup,type ToolKey } from "./quick-tools"
-import { ConnectorTools } from "./inspector"
+import { ConnectorTools, type Palette as PaletteMenu } from "./connector-tools"
+import { SelectionBar } from "./selection-bar"
 import { useCanvasZoom, ZoomReadout, MIN_ZOOM, MAX_ZOOM } from "./canvas-zoom"
 import { Inspector } from "./inspector"
 import { mediaOnClipboard } from "./media-release"
@@ -210,7 +211,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   const [shapeToDraw, setShapeToDraw] = useState<NodeKind | null>(null)
   const [ring, setRing] = useState<Popup|null>(null)
   const [menu,setMenu]=useState<(Point&{at:Point|null})|null>(null)
-  const [palette,setPalette]=useState<"color"|"shape"|"more"|null>(null)
+  const [palette,setPalette]=useState<PaletteMenu>(null)
   const [outline,setOutline]=useState<WbNode["shape"]>("rectangle")
   const [panning,setPanning]=useState(false)
   const [connecting,setConnecting]=useState<string|null>(null)
@@ -697,7 +698,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const n=nested.nodes.find(n=>n.id===id)?.data.wb
     const bounds=wrapper.current!.getBoundingClientRect()
     const at=ring?{x:ring.x+bounds.left,y:ring.y+bounds.top}:null
-    setRing(null);setDrawing(null);setShapeToDraw(null);setPinMode(false);setPanning(k==="pan");setPalette(null)
+    setRing(null);setDrawing(null);setShapeToDraw(null);setPinMode(false);setPanning(k==="pan");if(k!=="color"&&k!=="shape"&&k!=="tag")setPalette(null)
     setConnecting(k==="connect"?"":null)
     if(k==="more")return showMenu(at)
     if(k==="select")return select(false)
@@ -719,11 +720,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       if(n.docId)openObject(id)
       else void createBoard(owner?.original??id,owner?.board??context.whiteboardId,n.title)
     }
-    if(k==="color"||k==="shape")setPalette(old=>old===k?null:k)
-    if(k==="tag"){
-      const tag=window.prompt(translate("Tag name"))?.trim().slice(0,80)
-      if(tag)nested.patchNode(id,{tags:[...new Set([...(n.tags??[]),tag])].slice(0,32)})
-    }
+    if(k==="color"||k==="shape"||k==="tag")setPalette(old=>old===k?null:k)
     if(k==="sub"||k==="peer"||k==="parent"||k==="fold")topic(id,k)
   }
   function saveTemplate(n:WbNode){
@@ -1463,6 +1460,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const object = "node" in selection ? selection.node : selection.edge
     if (object.docId) return openObject(object.id)
     if ("node" in selection && canName(selectedNodes[0])) return setNaming(object.id)
+    if (browser && canEdit && "edge" in selection) {setInspectorFor(null);setPalette("label");return}
     setDismissed(null)
     setInspectorFor(object.id)
     if (!canEdit) return
@@ -1552,6 +1550,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       action()
     }
 
+    if (target.closest("[data-selection-tools]") && (key==="enter"||key===" ")) return
     if(browser&&key==="escape"&&(palette||inspectorFor||panning||connecting!==null||menu||drawing||shapeToDraw||ring||pinMode)){
       return run(()=>{setInspectorFor(null);setPalette(null);setPanning(false);setConnecting(null);setMenu(null);setDrawing(null);setShapeToDraw(null);setRing(null);setPinMode(false)})
     }
@@ -1944,7 +1943,11 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
             if (object.docId || !canName(node)) openObject(node.id)
             else setNaming(node.id)
           }}
-          onEdgeDoubleClick={(_, edge) => edge.data?.wb.docId ? openObject(edge.id) : setInspectorFor(edge.id)}
+          onEdgeDoubleClick={(_, edge) => {
+            if(edge.data?.wb.docId) return openObject(edge.id)
+            if(browser&&canEdit){setInspectorFor(null);setPalette("label")}
+            else setInspectorFor(edge.id)
+          }}
           zoomOnDoubleClick={false}
           onSelectionChange={onSelectionChange}
           colorMode={resolvedTheme === "dark" ? "dark" : "light"}
@@ -2004,25 +2007,48 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <rect x={proposal.x} y={proposal.y} width="160" height="64" rx="8" stroke="currentColor" strokeDasharray="6 5" fill="var(--sheet)" fillOpacity=".8"/>
             </svg>
           </ViewportPortal>}
-          {browser&&selectedId&&!panelOpen&&!naming&&!ring&&!menu&&!drawing&&!shapeToDraw&&!panning&&connecting===null&&!selectedNodes[0]?.dragging&&<SelectionBar id={selectedNodes[0]?.id} edge={selectedEdges[0]}>
+          {browser&&selectedId&&!panelOpen&&!naming&&!ring&&!menu&&!drawing&&!shapeToDraw&&!panning&&connecting===null&&!selectedNodes[0]?.dragging&&<SelectionBar key={selectedId} id={selectedNodes[0]?.id} edge={selectedEdges[0]} close={()=>setPalette(null)}>
             {canEdit&&selectedNodes[0]&&<>
               {selectedNodes[0].data.wb.topic?<><Tool iconOnly label={translate("Add subtopic")} onClick={()=>topic(selectedId,"sub")}><Plus/></Tool>
               <Tool iconOnly label={translate("Toggle branch")} onClick={()=>topic(selectedId,"fold")}><GitBranch/></Tool></>:
               selectedNodes[0].data.wb.kind==="plain"&&!selectedNodes[0].data.wb.block&&!selectedNodes[0].data.nested&&
               <Tool iconOnly label={translate("Add connected node")} onClick={()=>drawNext("right",selectedId)}><Plus/></Tool>}
-              <Tool iconOnly label={translate("Change color")} onClick={()=>chooseTool("color")}><Palette/></Tool>
-              <Tool iconOnly label={translate("Change shape")} onClick={()=>chooseTool("shape")}><Shapes/></Tool>
-              <Tool iconOnly label={translate("Color tag")} onClick={()=>chooseTool("tag")}><Tag/></Tool>
+              <i/>
+              <Tool iconOnly expanded={palette==="color"} label={translate("Change color")} onClick={()=>chooseTool("color")}><Palette/></Tool>
+              <Tool iconOnly expanded={palette==="shape"} label={translate("Change shape")} onClick={()=>chooseTool("shape")}><Shapes/></Tool>
+              <Tool iconOnly expanded={palette==="tag"} label={translate("Color tag")} onClick={()=>chooseTool("tag")}><Tag/></Tool>
               <Tool iconOnly label={translate("Attach a file")} onClick={()=>chooseTool("file")}><Paperclip/></Tool>
             </>}
             {canEdit&&selection&&"edge" in selection&&
-              <ConnectorTools edge={selection.edge} onChange={patch=>nested.patchEdge(selectedId,patch)}/>}
-            <Tool iconOnly label={translate("Object settings")} onClick={()=>setInspectorFor(selectedId)}><Settings2/></Tool>
-            {canEdit&&selectedNodes[0]&&<Tool iconOnly label={translate("More actions")} onClick={()=>setPalette(palette==="more"?null:"more")}><ChevronDown/></Tool>}
-          </SelectionBar>}
-          {browser&&selectedId&&selectedNodes[0]&&palette&&canEdit&&<Panel position="top-right" className="!top-14 !z-40">
-             <div className="flex max-h-[min(50dvh,320px)] w-52 flex-wrap gap-1 overflow-auto rounded-xl border border-rule bg-sheet p-2 shadow-lg" onClick={()=>setPalette(null)}>
-             {palette==="color"?Object.entries(COLORS).map(([key,c])=><button type="button" key={key} title={translate(c.label)} aria-label={translate(c.label)} className="size-8 rounded-full border-2" style={{background:c.fill,borderColor:c.stroke}} onClick={()=>nested.patchNode(selectedId,{color:key as ColorKey})}/>):palette==="shape"?NODE_SHAPES.map(shape=><Button key={shape} size="sm" variant="ghost" onClick={()=>nested.patchNode(selectedId,{shape})}>{translate(SHAPE_LABELS[shape])}</Button>):<>
+              <ConnectorTools edge={selection.edge} onChange={patch=>nested.patchEdge(selectedId,patch)}
+                menu={palette} open={setPalette} settings={()=>setInspectorFor(selectedId)} remove={removeSelection}/>}
+            {selectedNodes[0]&&canEdit&&<i/>}
+            {(selectedNodes[0]||!canEdit)&&<Tool iconOnly label={translate("Object settings")} onClick={()=>{setPalette(null);setInspectorFor(selectedId)}}><Settings2/></Tool>}
+            {canEdit&&selectedNodes[0]&&<Tool iconOnly expanded={palette==="more"} label={translate("More actions")} onClick={()=>setPalette(palette==="more"?null:"more")}><Ellipsis/></Tool>}
+          {selectedNodes[0]&&palette&&canEdit&&
+             <div data-selection-popup={palette} data-whiteboard-menu="" role="group" className="nowheel" onClick={event=>{
+               if(palette!=="tag"&&(event.target as HTMLElement).closest("button"))setPalette(null)
+             }}>
+             {palette==="tag"?<form onSubmit={event=>{
+               event.preventDefault()
+               const tag=String(new FormData(event.currentTarget).get("tag")??"").trim()
+               if(tag)nested.patchNode(selectedId,{tags:[...new Set([...(selectedNodes[0].data.wb.tags??[]),tag])].slice(0,32)})
+               setPalette(null)
+             }}>
+               <input autoFocus name="tag" maxLength={80} aria-label={translate("Tag name")} placeholder={translate("Tag name")}/>
+               <button type="submit" aria-label={translate("Done")}><Check size={16}/></button>
+             </form>:palette==="color"?<div className="swatches">{Object.entries(COLORS).map(([key,c])=>
+               <button type="button" key={key} title={translate(c.label)} aria-label={translate(c.label)} aria-pressed={selectedNodes[0].data.wb.color===key}
+                 onClick={()=>nested.patchNode(selectedId,{color:key as ColorKey})}><span style={{background:c.stroke}}/></button>)}</div>
+              :palette==="shape"?NODE_SHAPES.map(shape=>{
+                const icon=shapeGeometry(shape,{x:2,y:2,width:34,height:22})
+                return <button type="button" key={shape} aria-label={translate(SHAPE_LABELS[shape])} title={translate(SHAPE_LABELS[shape])}
+                  aria-pressed={selectedNodes[0].data.wb.shape===shape} onClick={()=>nested.patchNode(selectedId,{shape})}>
+                  <svg width="30" height="22" viewBox="0 0 38 26" stroke="currentColor" fill="none" strokeWidth="1.7" strokeLinejoin="round">
+                    <path d={icon.outline}/>{icon.detail&&<path d={icon.detail}/>}
+                  </svg>
+                </button>
+              }):<>
               {selectedNodes[0].data.wb.topic&&<>
                 {([["sub","Add subtopic"],["peer","Add sibling"],["parent","Add parent"],["up","Move topic up"],["down","Move topic down"],["hide","Hide only this topic"],["restore","Show hidden topics"],["collapse","Fold all topics"],["expand","Expand all topics"]] as const).map(([cmd,label])=>
                 <Button key={cmd} size="sm" variant="ghost" onClick={()=>topic(selectedId,cmd)}>{translate(label)}</Button>)}
@@ -2042,7 +2068,8 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <Button variant="ghost" size="sm" onClick={()=>saveTemplate(selectedNodes[0].data.wb)}>{translate("Save card as template")}</Button>
               {!selectedNodes[0].data.wb.topic&&<Button variant="ghost" size="sm" onClick={removeSelection}>{translate("Delete")}</Button>}
              </>}
-             </div></Panel>}
+             </div>}
+          </SelectionBar>}
           {(shapeToDraw||panning||connecting!==null||drawing)&&canEdit&&<Panel position="top-center" className="!top-14 !z-30">
             <Button variant="outline" size="sm" onClick={()=>chooseTool("select")} title={translate("Escape to cancel")}>
               <strong role="status">{translate(connecting!==null?"Connect":panning?"Pan":drawing==="pen"?"Pen":drawing==="eraser"?"Eraser":drawing==="lasso"?"Lasso":shapeToDraw==="text"?"Text":SHAPE_LABELS[outline])}</strong>
@@ -2262,27 +2289,11 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   )
 }
 
-function SelectionBar({id,edge,children}:{id?:string;edge?:FlowEdge;children:React.ReactNode}){
- const position=useStore(s=>{
-  const node=id?s.nodeLookup.get(id):undefined
-  const [x,y,k]=s.transform
-  const source=edge?s.nodeLookup.get(edge.source):undefined
-  const target=edge?s.nodeLookup.get(edge.target):undefined
-  const mid=(n:NonNullable<typeof node>)=>n.internals.positionAbsolute.x+(n.measured.width??0)/2
-  const center=node?x+mid(node)*k:source&&target?x+(mid(source)+mid(target))*k/2:s.width/2
-  const top=node?y+node.internals.positionAbsolute.y*k:source&&target?
-    y+Math.min(source.internals.positionAbsolute.y,target.internals.positionAbsolute.y)*k:0
-  const half=id?132:150
-  return [Math.min(Math.max(6,center-half),Math.max(6,s.width-half*2-10)),Math.max(64,Math.min(s.height-110,top-56))].join(",")
- })
- const [left,top]=position.split(",").map(Number)
- return <div role="toolbar" data-selection-tools="" className="absolute z-30 flex max-w-[calc(100%-12px)] flex-wrap items-center rounded-xl border border-rule bg-sheet p-1 shadow-md" style={{left,top}}>{children}</div>
-}
-
 function Tool({
   label,
   hint,
   iconOnly = false,
+  expanded,
   destructive = false,
   onClick,
   children,
@@ -2290,6 +2301,7 @@ function Tool({
   label: string
   hint?: string
   iconOnly?: boolean
+  expanded?:boolean
   destructive?: boolean
   onClick: () => void
   children: React.ReactNode
@@ -2301,6 +2313,8 @@ function Tool({
           <Button
             variant="ghost"
             size={iconOnly ? "icon" : "default"}
+            data-popup-trigger={expanded===undefined?undefined:""}
+            aria-expanded={expanded}
             aria-label={iconOnly ? label : undefined}
             className={destructive ? "text-ink hover:bg-destructive/10 hover:text-destructive" : "text-ink"}
             onClick={onClick}

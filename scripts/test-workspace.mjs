@@ -215,12 +215,53 @@ export async function testWorkspace(browser, url, errors) {
     if (px >= sourceBox.x) assert.ok(py >= sourceBox.y + sourceBox.height, "curve crossed the source")
   }
   await page.mouse.click(...(await pointAt(0.4)))
-  await click("双向箭头", tools)
-  await expect(button("双向箭头", tools)).toHaveAttribute("aria-pressed", "true")
-  await field("线条样式", tools).selectOption("double")
+  const popup = tools.locator("[data-selection-popup]")
+  const checkPopup = async (trigger) => {
+    await expect(popup).toBeVisible()
+    const hit = await button(trigger, tools).boundingBox()
+    const rect = await popup.boundingBox()
+    assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 1440 && rect.y + rect.height <= 900)
+    const dx = Math.max(0, rect.x - hit.x - hit.width, hit.x - rect.x - rect.width)
+    const dy = Math.max(0, rect.y - hit.y - hit.height, hit.y - rect.y - rect.height)
+    assert.ok(Math.hypot(dx, dy) < 110, trigger + " popup must stay near the trigger")
+    for (let i = 0; i <= 20; i++) {
+      const [px, py] = await pointAt(i / 20)
+      assert.ok(
+        px < rect.x || px > rect.x + rect.width || py < rect.y || py > rect.y + rect.height,
+        trigger + " obscures selected line"
+      )
+    }
+  }
+  await click("起点样式", tools)
+  await checkPopup("起点样式")
+  await click("实心圆点", popup)
+  await click("终点样式", tools)
+  await checkPopup("终点样式")
+  await click("开放箭头", popup)
+  await click("交换起点和终点", tools)
+  await click("起点样式", tools)
+  await expect(button("开放箭头", popup)).toHaveAttribute("aria-pressed", "true")
+  await page.keyboard.press("Escape")
+  await click("交换起点和终点", tools)
+  await click("更多操作", tools)
+  await expect(button("双向箭头", popup)).toHaveAttribute("aria-pressed", "true")
+  await click("双向箭头", popup)
   await click("连线样式", tools)
-  await page.getByLabel("起点样式").selectOption("dot")
-  await page.getByLabel("终点样式").selectOption("open")
+  await checkPopup("连线样式")
+  await click("双线", popup)
+  await expect(button("双线", popup)).toHaveAttribute("aria-pressed", "true")
+  await page.keyboard.press("Escape")
+  await click("连线说明", tools)
+  await field("连线说明", popup).fill("观察结果")
+  await field("连线说明", popup).press("Enter")
+  await expect(page.getByText("观察结果", { exact: true })).toBeVisible()
+  await to.click()
+  for (const name of ["切换颜色", "切换形状", "彩色标签", "更多操作"]) {
+    await click(name, tools)
+    await checkPopup(name)
+    await page.keyboard.press("Escape")
+    await expect(popup).toHaveCount(0)
+  }
   await page.mouse.click(1200, 400)
   await page.mouse.move(...(await centerOf(from)))
   await page.mouse.down()

@@ -2401,5 +2401,7 @@
   "Connector path": "连线路径",
   "Dotted line": "点线",
   "Dashed line": "虚线",
-  "Endpoint settings": "端点设置"
+  "Endpoint settings": "端点设置",
+  "Swap ends": "交换起点和终点",
+  "Line color": "线条颜色"
 }
