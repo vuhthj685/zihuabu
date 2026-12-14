@@ -1,6 +1,6 @@
 import {blockText} from "./content"
 import { attachmentFormat } from "./media"
-import { BACKWARD_CURVATURE, capPaths, lineMaskBox, orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
+import { capPaths, lineMaskBox, splineRoute, orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
 import { visibleInLayers, type Layer } from "./layers"
 
 import type { ProjectSource } from "@/lib/github/source"
@@ -623,33 +623,6 @@ function sidePoint({ node, box }: Placed, side: Side): Point {
 
 type Route = { path: string; label: Point; reach: Point[] }
 
-// The same curve as React Flow's getBezierPath: each control point goes
-// straight out of its side, further the further apart the ends are.
-function splineRoute(from: Point, fromSide: Side, to: Point, toSide: Side): Route {
-  const control = (at: Point, side: Side, other: Point): Point => {
-    const normal = NORMALS[side]
-    const distance = (other.x - at.x) * normal.x + (other.y - at.y) * normal.y
-    const offset = distance >= 0 ? distance / 2 : BACKWARD_CURVATURE * 25 * Math.sqrt(-distance)
-    return { x: at.x + normal.x * offset, y: at.y + normal.y * offset }
-  }
-  const c1 = control(from, fromSide, to)
-  const c2 = control(to, toSide, from)
-  const at = (t: number): Point => {
-    const u = 1 - t
-    const weights = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
-    return {
-      x: weights[0] * from.x + weights[1] * c1.x + weights[2] * c2.x + weights[3] * to.x,
-      y: weights[0] * from.y + weights[1] * c1.y + weights[2] * c2.y + weights[3] * to.y,
-    }
-  }
-  return {
-    path: `M${n(from.x)} ${n(from.y)}C${n(c1.x)} ${n(c1.y)} ${n(c2.x)} ${n(c2.y)} ${n(to.x)} ${n(to.y)}`,
-    label: at(0.5),
-    // A curve can swing outside the boxes it joins; these keep it in view.
-    reach: [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875].map(at),
-  }
-}
-
 // Right angles only. Each end leaves its node by a short straight run, and
 // the two runs are joined by the fewest corners that do not double back.
 function stepRoute(from: Point, fromSide: Side, to: Point, toSide: Side): Route {
@@ -748,8 +721,9 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
   const to = sidePoint(target, toSide)
   const walls = [...placed.values()].filter(({ node }) => node.id !== source.node.id && node.id !== target.node.id && node.kind !== "group").map(({ box }) => box)
   const auto = edge.shape === "step" && (walls.length || lane) && !edge.points?.length ? orthogonalPoints(from, fromSide, to, toSide, walls, lane) : null
-  const route = edge.points?.length ? polyline([from, ...edge.points, to]) : auto ? polyline(auto)
-    : edge.shape === "straight" ? polyline([from, to]) : (edge.shape === "step" ? stepRoute : splineRoute)(from, fromSide, to, toSide)
+  const curve = edge.shape === "spline" ? splineRoute(from, fromSide, to, toSide, edge.points) : null
+  const route = curve ?? (edge.points?.length ? polyline([from, ...edge.points, to]) : auto ? polyline(auto)
+    : edge.shape === "straight" ? polyline([from, to]) : stepRoute(from, fromSide, to, toSide))
 
   // Default edges are graphite, quieter than the nodes they join.
   const color = edge.color === "default" ? palette.graphite : COLORS[edge.color].stroke
@@ -759,7 +733,7 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
   const size=(edge.arrowSize??14)*Math.max(1,width/3)
   let mask=""
   if(double){
-    const {x,y,width:w,height:h}=lineMaskBox([from,...(edge.points?.length?edge.points:auto??[]),to])
+    const {x,y,width:w,height:h}=lineMaskBox(curve?.controls ?? [from,...(edge.points?.length?edge.points:auto??[]),to])
     const attrs=`x="${x}" y="${y}" width="${w}" height="${h}"`
     mask=`<defs><mask id="rail${index}" maskUnits="userSpaceOnUse" ${attrs}><rect ${attrs} fill="white"/><path d="${route.path}" stroke="black" stroke-width="${gap}" fill="none" stroke-linejoin="round"/></mask></defs>`
   }

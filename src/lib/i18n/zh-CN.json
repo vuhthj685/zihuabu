@@ -2403,5 +2403,8 @@
   "Dashed line": "虚线",
   "Endpoint settings": "端点设置",
   "Swap ends": "交换起点和终点",
-  "Line color": "线条颜色"
+  "Line color": "线条颜色",
+  "Adjust curvature": "调整弧度",
+  "Drag to bend the curve. Double-click to reset.": "拖动调整弧度，双击还原",
+  "Restore automatic curve": "恢复自动弧度"
 }

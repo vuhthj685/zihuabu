@@ -200,3 +200,6 @@
 [data-selection-popup="ink"] .swatches button {min-width:0;padding:0;}
 [data-selection-popup="ink"] .swatches span {width:17px;height:17px}
 [data-selection-popup] {scrollbar-width:thin}
+
+/* Let the pointer pass through the toolbar while shaping an arc. */
+.react-flow:has([data-bending]) [data-selection-tools] { display:none; }

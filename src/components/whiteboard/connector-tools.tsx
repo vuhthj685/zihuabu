@@ -189,6 +189,17 @@ export function ConnectorTools({
                   </button>
                 ))}
               </div>
+              {edge.shape === "spline" && !!edge.points?.length && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange({ points: [] })
+                    open(null)
+                  }}
+                >
+                  {t("Restore automatic curve")}
+                </button>
+              )}
               <strong>{t("Stroke")}</strong>
               <div className="line-grid">
                 {(["solid", "dashed", "dotted", "double"] as const).map((k) => (

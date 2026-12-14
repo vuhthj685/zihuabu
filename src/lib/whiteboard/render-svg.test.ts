@@ -1,6 +1,7 @@
 import { DOMParser, type Element as XmlElement } from "@xmldom/xmldom"
 import { describe, expect, it } from "vitest"
 
+import { splineRoute } from "./edge-path"
 import { renderMessageSvg, renderWhiteboardSvg } from "./render-svg"
 import type { WbEdge, WbNode } from "./schema"
 import { NODE_SHAPES, shapeGeometry } from "./shapes"
@@ -173,6 +174,40 @@ describe("renderWhiteboardSvg", () => {
     const remembered = render(two, [edge({ id: "e", source: "a", target: "b", sourceHandle: "bottom", targetHandle: "top" })])
     const fresh = render(two, [edge({ id: "e", source: "a", target: "b" })])
     expect(edgeLines(parse(remembered))[0].getAttribute("d")).toBe(edgeLines(parse(fresh))[0].getAttribute("d"))
+  })
+
+  it.each(["top", "bottom", "left", "right"] as const)("bows outside aligned %s ports and keeps the bend smooth", (side) => {
+    const axis = side === "top" || side === "bottom" ? "y" : "x"
+    const sign = side === "top" || side === "left" ? -1 : 1
+    const start = { x: 0, y: 0 },
+      end = axis === "y" ? { x: 500, y: 0 } : { x: 0, y: 500 }
+    const arc = splineRoute(start, side, end, side)
+    expect(sign * arc.label[axis]).toBeGreaterThan(90)
+    const handle = { ...arc.label, [axis]: sign * 200 }
+    const manual = splineRoute(start, side, end, side, [handle])
+    const [, first, left, join, rightJoin, right, last] = manual.controls
+    expect(first[axis] * sign).toBeGreaterThan(0)
+    expect(last[axis] * sign).toBeGreaterThan(0)
+    expect(manual.label).toEqual(handle)
+    expect(join).toEqual(rightJoin)
+    for (const k of ["x", "y"] as const) expect(join[k] - left[k]).toBeCloseTo(right[k] - join[k])
+  })
+
+  it("exports automatic same-side arcs and preserves old spline points without corners", () => {
+    const bottom = edge({ id: "e", source: "a", target: "b", sourceHandle: "bottom", targetHandle: "bottom", fixedSides: true })
+    const path = (e: WbEdge) => edgeLines(parse(render(two, [e])))[0].getAttribute("d")!
+    expect(path(bottom)).toBe("M80 64C80 192 480 192 480 64")
+    const points = [
+      { x: 180, y: 160 },
+      { x: 345, y: 183 },
+    ]
+    const d = path({ ...bottom, points })
+    expect(d).not.toContain("L")
+    expect(d.match(/C/g)).toHaveLength(3)
+    expect(d).toContain("180 160C")
+    expect(d).toContain("345 183C")
+    expect(path({ ...bottom, points, shape: "straight" })).toContain("L 180 160")
+    expect(path({ ...bottom, points, shape: "step" })).toContain("L 345 183")
   })
 
   it("draws a step edge with right angles only", () => {

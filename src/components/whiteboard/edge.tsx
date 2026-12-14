@@ -4,7 +4,6 @@ import { useTranslations } from "@/lib/i18n/client"
 import {
   BaseEdge,
   EdgeLabelRenderer,
-  getBezierPath,
   getSmoothStepPath,
   getStraightPath,
   useReactFlow,
@@ -14,7 +13,7 @@ import {
 
 import { useId, useState } from "react"
 
-import { BACKWARD_CURVATURE, capPaths, lineMaskBox, orthogonalPoints, polyline } from "@/lib/whiteboard/edge-path"
+import { capPaths, lineMaskBox, splineRoute, orthogonalPoints, polyline } from "@/lib/whiteboard/edge-path"
 import type { FlowNode } from "@/lib/whiteboard/use-whiteboard"
 import { iconLabel, iconNode } from "@/lib/whiteboard/icons"
 import { COLORS } from "@/lib/whiteboard/schema"
@@ -59,10 +58,10 @@ export function WhiteboardEdge({
   })
   const auto = wb?.shape === "step" && !wb.points?.length && walls
     ? orthogonalPoints(from, sourcePosition, to, targetPosition, walls, data?.lane) : null
-  const line = route?.length ? polyline([from, ...route, to]) : auto ? polyline(auto) : null
+  const curve = wb?.shape === "spline" ? splineRoute(from, sourcePosition, to, targetPosition, route) : null
+  const line = curve ?? (route?.length ? polyline([from, ...route, to]) : auto ? polyline(auto) : null)
   const [path, labelX, labelY] = line ? [line.path, line.label.x, line.label.y]
-    : wb?.shape === "straight" ? getStraightPath(geometry)
-    : wb?.shape === "step" ? getSmoothStepPath({ ...geometry, borderRadius: 0 }) : getBezierPath({ ...geometry, curvature: BACKWARD_CURVATURE })
+    : wb?.shape === "step" ? getSmoothStepPath({ ...geometry, borderRadius: 0 }) : getStraightPath(geometry)
 
   function dragRoute(
     event: React.PointerEvent<HTMLButtonElement>,
@@ -73,15 +72,18 @@ export function WhiteboardEdge({
     const capture = event.pointerId
     control.setPointerCapture(capture)
     const start = { x: event.clientX, y: event.clientY }
+    const origin = flow.screenToFlowPosition(start, {snapToGrid:false})
     let points: { x: number; y: number }[] | null = null
     function move(pointer: PointerEvent) {
       if (pointer.pointerId !== capture) return
       if (!points && Math.hypot(pointer.clientX - start.x, pointer.clientY - start.y) < 3) return
-      points = edit(flow.screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY }, { snapToGrid: false }))
+      const at = flow.screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY }, { snapToGrid: false })
+      points = edit(curve ? { x: at.x-origin.x, y: at.y-origin.y } : at)
       setDraft(points)
     }
     function finish(pointer: PointerEvent) {
       if (pointer.pointerId !== capture) return
+      if (curve && pointer.type === "pointerup" && points) move(pointer)
       control.removeEventListener("pointermove", move)
       control.removeEventListener("pointerup", finish)
       control.removeEventListener("pointercancel", finish)
@@ -102,8 +104,9 @@ export function WhiteboardEdge({
   }
 
   const stored = wb?.points ?? []
+  const bends = route?.length ? route : curve ? [curve.label] : []
   const chain = stored.length ? [from, ...stored, to] : selected && wb?.shape === "step" ? auto ?? [from, to] : [from, to]
-  const segments = chain.slice(1).map((point, index) => {
+  const segments = curve || !selected ? [] : chain.slice(1).map((point, index) => {
     const previous = chain[index]
     const axis: "x" | "y" | null = previous.x === point.x ? "x" : previous.y === point.y ? "y" : null
     const handle = chain.length > 2
@@ -118,7 +121,7 @@ export function WhiteboardEdge({
   const thickness=wb?.lineWidth??1.5
   const doubled=wb?.stroke==="double"
   const gap=Math.max(2,thickness)
-  const bounds=doubled?lineMaskBox([from,...(route?.length?route:auto??[]),to]):null
+  const bounds=doubled?lineMaskBox(curve?.controls ?? [from,...(route?.length?route:auto??[]),to]):null
   const size=(wb?.arrowSize??14)*Math.max(1,thickness/3)
   const styleFor=(side:"start"|"end")=>wb?.[side==="start"?"startStyle":"endStyle"]??"triangle"
   const markerSpace=useStore(s=>selected?4.5/s.transform[2]:0)
@@ -142,7 +145,7 @@ export function WhiteboardEdge({
           <path d={path} stroke="black" strokeWidth={gap} fill="none" strokeLinejoin="round"/>
         </mask>}
       </defs>}
-      <g opacity={wb?.lineOpacity??1}>
+      <g opacity={wb?.lineOpacity??1} data-bending={curve&&draft?"":undefined}>
         <BaseEdge path={path} markerStart={doubled?undefined:endpoint("start")} markerEnd={doubled?undefined:endpoint("end")} interactionWidth={24}
           style={{
             stroke: color, strokeWidth: doubled?2*thickness+gap:thickness,
@@ -159,14 +162,25 @@ export function WhiteboardEdge({
       </g>}
       {selected && patchEdge && (
         <EdgeLabelRenderer>
-          {stored.map((point, index) => (
+          {curve && bends.map((point,index) => {
+            const hint = translate("Drag to bend the curve. Double-click to reset.")
+            return <button key={"curve-"+index} type="button" aria-label={translate("Adjust curvature")} title={hint}
+              className="edge-joint nodrag nopan pointer-events-auto absolute size-2 touch-none cursor-grab rounded-full bg-cobalt ring-1 ring-sheet active:cursor-grabbing"
+              style={{ left:point.x,top:point.y+(labelled && point===curve.label ? 14 : 0),transform:"translate(-50%,-50%)",zIndex:9 }}
+              onPointerDown={event=>dragRoute(event,delta=>bends.map((p,i)=>i===index?{x:p.x+delta.x,y:p.y+delta.y}:p))}
+              onDoubleClick={event=>{
+                event.stopPropagation()
+                if(stored.length)patchEdge(id,{points:stored.filter((_,i)=>i!==index)})
+              }}/>
+          })}
+          {!curve && stored.map((point, index) => (
             <button key={index} type="button" aria-label={translate("Move turning point")}
               className="edge-joint nodrag nopan pointer-events-auto absolute size-2.5 rounded-sm bg-cobalt ring-1 ring-sheet"
               style={{ left: point.x, top: point.y, transform: "translate(-50%,-50%)", zIndex: 9 }}
               onPointerDown={(event) => movePoint(event, index, false)}
               onDoubleClick={() => patchEdge(id, { points: stored.filter((_, i) => i !== index) })} />
           ))}
-          {stored.length < 64 && segments.map((point) => (
+          {!curve && stored.length < 64 && segments.map((point) => (
             <button key={point.index} type="button" aria-label={translate(point.shift ? "Move line segment" : "Drag to add a turning point")}
               className="edge-joint nodrag nopan pointer-events-auto absolute size-2 rounded-full border border-cobalt bg-sheet"
               style={{ left: point.x, top: point.y + (labelled && !stored.length ? 13 : 0), transform: "translate(-50%,-50%)", zIndex: 8 }}
