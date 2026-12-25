@@ -1,5 +1,7 @@
 "use client"
 
+import { canvasNodeSize } from "./node-layout"
+import { patchNodeAndTopics } from "./topics"
 import {
   applyEdgeChanges,
   applyNodeChanges,
@@ -89,6 +91,7 @@ export function nodeLabel(wb: WbNode) {
 export function toFlowNode(wb: WbNode, depth: number, existing: FlowNode | undefined, known: Set<string>, translate: Translator): FlowNode {
   // A parent that no longer exists (deleted by someone else) is ignored.
   const parentId = wb.parentId && known.has(wb.parentId) ? wb.parentId : undefined
+  const { width, height } = canvasNodeSize(wb)
   return {
     ...existing,
     id: wb.id,
@@ -97,8 +100,8 @@ export function toFlowNode(wb: WbNode, depth: number, existing: FlowNode | undef
     ...(wb.ink ? { connectable: false } : {}),
     position: { x: wb.x, y: wb.y },
     parentId,
-    width: wb.width ?? undefined,
-    height: wb.height ?? undefined,
+    width: width ?? undefined,
+    height: height ?? undefined,
     // Groups sit behind every node, inner groups over outer ones. Far enough
     // down that React Flow lifting a selected group still leaves it there.
     zIndex: wb.kind === "group" ? depth - 2000 : 0,
@@ -449,9 +452,9 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   const updateNode = useCallback(
     (id: string, patch: Partial<Omit<WbNode, "id">>) => {
       const map = yNodes.get(id)
-      if (map) (Object.hasOwn(patch, "expanded") ? transactAsOneStep : transact)(() => patchYMap(map, patch))
+      if (map) (Object.hasOwn(patch, "expanded") ? transactAsOneStep : transact)(() => patchNodeAndTopics(doc, id, patch))
     },
-    [transact, transactAsOneStep, yNodes]
+    [doc, transact, transactAsOneStep, yNodes]
   )
 
   // Several nodes changed as one step: one transaction, so one undo.

@@ -10,6 +10,7 @@ import { useTranslations } from "@/lib/i18n/client"
 import { boundaryIdentity, boundaryPositions, externalPorts, type BoundaryPort } from "@/lib/whiteboard/nested"
 import { composeScene, expandedIds, type Frame } from "@/lib/whiteboard/scene"
 import { retainDocument } from "@/lib/sync/use-document-sync"
+import { patchNodeAndTopics } from "@/lib/whiteboard/topics"
 import { isLocked } from "@/lib/whiteboard/lock"
 import { UndoManager, type Doc } from "yjs"
 import { toast } from "sonner"
@@ -457,10 +458,7 @@ export function useNestedCanvas(
     }
     modify(
       owner.board,
-      (doc) => {
-        const target = nodesMap(doc).get(owner.original)
-        if (target) patchYMap(target, fields)
-      },
+      (doc) => patchNodeAndTopics(doc, owner.original, fields),
       "expanded" in fields
     )
   }

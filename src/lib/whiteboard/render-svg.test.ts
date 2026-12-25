@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest"
 import { splineRoute } from "./edge-path"
 import { renderMessageSvg, renderWhiteboardSvg } from "./render-svg"
 import type { WbEdge, WbNode } from "./schema"
-import { NODE_SHAPES, shapeGeometry } from "./shapes"
+import { canvasNodeSize } from "./node-layout"
+import { NODE_SHAPES, nodeContentArea, shapeGeometry } from "./shapes"
 
 const node = (fields: Partial<WbNode> & { id: string }): WbNode => ({
   kind: "plain",
@@ -306,8 +307,10 @@ describe("renderWhiteboardSvg", () => {
   })
 
   it("keeps a title inside the safe area of its shape", () => {
-    const root = parse(render([node({ id: "a", shape: "diamond", width: 184, height: 112, title: "Should we cache this response or not?" })]))
-    const { text } = shapeGeometry("diamond", { x: 0, y: 0, width: 184, height: 112 })
+    const diamond = node({ id: "a", shape: "diamond", width: 184, height: 112, title: "Should we cache this response or not?" })
+    const root = parse(render([diamond]))
+    const size = canvasNodeSize(diamond)
+    const text = nodeContentArea("diamond", { x: 0, y: 0, width: size.width!, height: size.height! })
     const lines = all(root, "text").filter((line) => line.getAttribute("text-anchor") === "middle")
     expect(lines.length).toBeGreaterThan(0)
     for (const line of lines) {
@@ -433,12 +436,20 @@ describe("renderWhiteboardSvg", () => {
     expect(all(root, "path").filter((path) => path.parentNode?.nodeName === "svg")).toHaveLength(2)
   })
 
-  it("keeps a long title inside its box", () => {
-    const root = parse(render([node({ id: "a", title: "An unreasonably long title ".repeat(20) })]))
+  it("fits every title line instead of cutting the title after two lines", () => {
+    const title = "订单录入\n正面图\n检查灯条\n核对尺寸\n发货备注"
+    const root = parse(render([node({ id: "a", title })]))
     const lines = all(root, "text").filter((text) => text.getAttribute("text-anchor") === "middle")
-    expect(lines).toHaveLength(2)
-    expect(lines[1].textContent!.endsWith("…")).toBe(true)
-    for (const line of lines) expect(line.textContent!.length).toBeLessThan(30)
+    expect(lines.map(line => line.textContent)).toEqual(title.split("\n"))
+    expect(Number(lines.at(-1)!.getAttribute("y"))).toBeGreaterThan(Number(lines[0].getAttribute("y")))
+  })
+
+  it("preserves multiline connector labels in a taller pill", () => {
+    const title = "确认尺寸\n已核对图片"
+    const root = parse(render(two, [edge({ id: "e", source: "a", target: "b", label: title })]))
+    const lines = title.split("\n").map(value => all(root, "text").find(e => e.textContent === value))
+    expect(lines.every(Boolean)).toBe(true)
+    expect(Number(lines[1]!.getAttribute("y")) - Number(lines[0]!.getAttribute("y"))).toBeCloseTo(15)
   })
 
   it("fits the view box around everything, with room to spare", () => {

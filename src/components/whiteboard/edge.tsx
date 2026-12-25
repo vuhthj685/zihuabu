@@ -209,7 +209,7 @@ export function WhiteboardEdge({
             {labelled && (
               <span
                 className={cn(
-                  "flex h-5 items-center gap-1 rounded-[5px] border border-rule bg-sheet px-1.5 font-mono text-[11px] text-graphite",
+                  "flex min-h-5 max-w-64 items-center gap-1 rounded-[5px] border border-rule bg-sheet px-1.5 py-px font-mono text-[11px] leading-[15px] text-graphite",
                   selected && "border-cobalt text-ink"
                 )}
               >
@@ -224,7 +224,7 @@ export function WhiteboardEdge({
                   </span>
                 )}
                 {wb.emoji && <span className="font-sans leading-none">{wb.emoji}</span>}
-                {wb.label}
+                <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{wb.label}</span>
               </span>
             )}
             {wb.codeUrl && <CodeMark url={wb.codeUrl} className="static" />}

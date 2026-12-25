@@ -1,4 +1,5 @@
 "use client"
+import { CanvasText, multilineTextClass } from "./canvas-text"
 import { useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useProjectAddresses } from "@/components/project-addresses"
@@ -62,12 +63,13 @@ export function Records({ node, block, save }: { node: WbNode; block: Block; sav
   function basics(row: Row) {
     return (
       <>
-        <input
+        <CanvasText
+          rows={1}
           maxLength={300}
           aria-label={t("Record name")}
-          className="w-32"
+          className="w-32 shrink-0 field-sizing-content"
           value={row.name}
-          onChange={(e) => patch(row, { name: e.target.value })}
+          onValue={(name) => patch(row, { name })}
         />
         <select aria-label={t("Status")} value={row.status} onChange={(e) => patch(row, { status: Number(e.target.value) })}>
           {status.map((s, i) => (
@@ -76,13 +78,14 @@ export function Records({ node, block, save }: { node: WbNode; block: Block; sav
             </option>
           ))}
         </select>
-        <input
+        <CanvasText
+          rows={1}
           maxLength={160}
-          className="w-20"
+          className="w-20 shrink-0 field-sizing-content"
           aria-label={t("Assignee")}
           placeholder={t("Assignee")}
           value={row.owner}
-          onChange={(e) => patch(row, { owner: e.target.value })}
+          onValue={(owner) => patch(row, { owner })}
         />
         <input
           type="date"
@@ -104,14 +107,15 @@ export function Records({ node, block, save }: { node: WbNode; block: Block; sav
           }}
         />
         {fields.map((field, i) => (
-          <input
+          <CanvasText
             key={i}
+            rows={1}
             maxLength={1000}
             aria-label={field}
             placeholder={field}
-            className="w-28"
+            className="w-28 shrink-0 field-sizing-content"
             value={row.values?.[i] ?? ""}
-            onChange={(e) => patch(row, { values: fields.map((_, j) => (i === j ? e.target.value : (row.values?.[j] ?? ""))) })}
+            onValue={(value) => patch(row, { values: fields.map((_, j) => i === j ? value : row.values?.[j] ?? "") })}
           />
         ))}
       </>
@@ -144,7 +148,10 @@ export function Records({ node, block, save }: { node: WbNode; block: Block; sav
         onClick={() => setEdit(row.id)}
       >
         {cover && <Cover path={images.find((f) => f.name === row.cover)?.path ?? null} />}
-        <strong className="block truncate">{row.name}</strong>
+        <strong className={"line-clamp-3 " + multilineTextClass} title={row.name}>{row.name}</strong>
+        {!!row.values?.length && <span className={"line-clamp-2 " + multilineTextClass} title={row.values.filter(Boolean).join("\n")}>
+          {row.values.filter(Boolean).join("\n")}
+        </span>}
         <span className="text-graphite">
           {row.owner} · {row.end}
         </span>
@@ -315,8 +322,8 @@ export function Records({ node, block, save }: { node: WbNode; block: Block; sav
                   const prior = rows.find((v) => v.id === r.after)
                   return (
                     <div key={r.id} className="flex h-12 items-center border-b border-rule">
-                      <button onClick={() => setEdit(r.id)} className="sticky left-0 z-10 w-28 shrink-0 truncate bg-sheet text-left">
-                        {r.name}
+                      <button onClick={() => setEdit(r.id)} className="sticky left-0 z-10 w-28 shrink-0 truncate bg-sheet text-left" title={r.name}>
+                        <span className="block truncate">{r.name}</span>
                         {prior && <small className={end(prior) > start(r) ? "block text-destructive" : "block"}>← {prior.name}</small>}
                       </button>
                       <div style={{ marginLeft: ((start(r) - anchor) / day) * dayWidth }}>
@@ -405,7 +412,7 @@ export function Records({ node, block, save }: { node: WbNode; block: Block; sav
                             onDragEnd={() => (drag.current = "")}
                             onClick={() => setEdit(r.id)}
                           >
-                            {r.name}
+                            <span className="block truncate">{r.name}</span>
                           </button>
                         ))}
                     </div>

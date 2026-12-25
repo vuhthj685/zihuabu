@@ -1,3 +1,4 @@
+import {testCanvasText} from "./test-canvas-text.mjs"
 import {testWorkspace} from "./test-workspace.mjs"
 import assert from "node:assert/strict"
 import { strToU8, zipSync } from "fflate"
@@ -91,7 +92,7 @@ try {
     await inner.dblclick()
     const field = inner.locator("input,textarea")
     await field.fill("需求核对完毕")
-    await page.keyboard.press("Enter")
+    await page.keyboard.press("Control+Enter")
     await expect(node("需求核对完毕")).toBeVisible()
     await button("命令面板").click()
     await page
@@ -237,7 +238,7 @@ try {
     await page.keyboard.up("ControlOrMeta")
     const typing = page.locator(".react-flow__node textarea, .react-flow__node input")
     await typing.fill("复核")
-    await page.keyboard.press("Enter")
+    await page.keyboard.press("Control+Enter")
     await expect(node("复核")).toBeVisible()
     await fit()
     await node("立项").click()
@@ -289,10 +290,10 @@ try {
     await fieldOnCanvas.press("Tab")
     await expect(fresh.locator(".react-flow__node")).toHaveCount(2)
     await fieldOnCanvas.fill("报价")
-    await fieldOnCanvas.press("Enter")
+    await fieldOnCanvas.press("Control+Enter")
     await click("添加下一个节点")
     await fieldOnCanvas.fill("发货")
-    await fieldOnCanvas.press("Enter")
+    await fieldOnCanvas.press("Control+Enter")
     await expect(fresh.locator(".react-flow__edge")).toHaveCount(2)
     await expect(fresh.locator("[data-object-settings]")).toHaveCount(0)
     await click("属性设置")
@@ -329,7 +330,7 @@ try {
     fresh.on("download", item => downloads.push(item))
     await last.dblclick()
     await fieldOnCanvas.fill("验收交付")
-    await fieldOnCanvas.press("Enter")
+    await fieldOnCanvas.press("Control+Enter")
     await expect(button("重新保存", fresh)).toBeVisible()
     await click("导出项目")
     await expect(fresh.getByText(/最新修改还没保存/)).toBeVisible()
@@ -411,7 +412,11 @@ try {
     console.log("PASS: stale delete protection, unavailable preferences, read retry")
     console.log("PASS: invalid ZIP recovery, new device, narrow toolbar, undo canvas and project trash")
   }
-  if(!process.env.ONLY_BENCH||process.env.WORKSPACE_ONLY)await testWorkspace(browser,url,errors)
+  if (process.env.TEXT_ONLY) await testCanvasText(browser, url, errors)
+  else if (!process.env.ONLY_BENCH || process.env.WORKSPACE_ONLY) {
+    await testWorkspace(browser, url, errors)
+    await testCanvasText(browser, url, errors)
+  }
   if (process.env.BENCH) {
     const count = Number(process.env.BENCH)
     page.setDefaultTimeout(30000)

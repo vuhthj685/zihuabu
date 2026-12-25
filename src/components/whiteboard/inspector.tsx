@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Textarea } from "@/components/ui/textarea"
+import { CanvasText } from "./canvas-text"
 import { browserEdition } from "@/lib/edition"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -208,30 +208,34 @@ function NameField({
   const translate = useTranslations()
 
   const {editNote}=useWhiteboardActions()
-  const field = "min-w-0 flex-1 rounded-md border-0 bg-transparent px-1.5 py-1 text-sm font-medium shadow-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 md:text-sm"
+  const field = "min-w-0 flex-1 resize-none field-sizing-content rounded-md border-0 bg-transparent px-1.5 py-1 text-sm font-medium shadow-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-2 md:text-sm"
   if ("edge" in selection)
     return (
-      <Input
+      <CanvasText
         id="wb-label"
+        rows={1}
         aria-label={translate("Label")}
         value={selection.edge.label}
         maxLength={MAX_LABEL}
         placeholder={translate("What this arrow means")}
         className={field}
-        onChange={(event) => onEdgeChange({ label: event.target.value })}
+        onValue={(label) => onEdgeChange({ label })}
       />
     )
   const { node } = selection
+  const file = node.kind === "media" && node.mediaPath && attachmentFormat(node.mediaPath)
+  if (file) return <span className="min-w-0 flex-1 truncate text-sm" title={node.title}>{node.title}</span>
   if(node.note)return <button type="button" className={field} disabled={!editNote||node.note.locked||node.note.collapsed} onClick={()=>editNote?.(node.id)}>{translate("Edit note")}</button>
   return (
-    <Input
+    <CanvasText
       id="wb-title"
+      rows={1}
       aria-label={node.kind === "media" ? translate("Caption") : translate("Title")}
       value={node.title}
       maxLength={MAX_TITLE}
       placeholder={node.kind === "media" ? translate("A caption") : translate("Untitled")}
       className={field}
-      onChange={(event) => onNodeChange({ title: event.target.value })}
+      onValue={(title) => onNodeChange({ title })}
     />
   )
 }
@@ -483,12 +487,12 @@ function NodeFields({
       )}
       {node.kind === "text" && editable && (
         <Field label={translate("Body text")} htmlFor="wb-description" hint="Shown on the whiteboard, under the heading.">
-          <Textarea
+          <CanvasText className="w-full rounded-md border border-rule p-2 text-sm"
             id="wb-description"
             value={node.description}
             rows={4}
             maxLength={MAX_BODY_TEXT}
-            onChange={(event) => onChange({ description: event.target.value })}
+            onValue={(description) => onChange({ description })}
           />
         </Field>
       )}
@@ -535,12 +539,12 @@ function LinkFields({
       {editable ? (
         <>
           <Field label={translate("Description")} htmlFor="wb-description" hint="Shown on the card when it has no picture.">
-            <Textarea
+            <CanvasText className="w-full rounded-md border border-rule p-2 text-sm"
               id="wb-description"
               value={node.description}
               rows={3}
               maxLength={MAX_BODY_TEXT}
-              onChange={(event) => onChange({ description: event.target.value })}
+              onValue={(description) => onChange({ description })}
             />
           </Field>
         </>
@@ -583,6 +587,13 @@ function MediaFields({
 
   return (
     <>
+      {attachment && editable && (
+        <Field label={translate("Caption")} htmlFor="wb-description">
+          <CanvasText id="wb-description" rows={2} maxLength={MAX_TITLE} value={node.description}
+            className="w-full resize-y rounded-md border border-rule p-2 text-sm"
+            onValue={(description) => onChange({ description })} />
+        </Field>
+      )}
       {editable && !attachment ? (
         <>
           <Field
@@ -590,12 +601,12 @@ function MediaFields({
             htmlFor="wb-alt"
             hint={node.mediaType === "video" ? "What this video shows, for someone who cannot see it." : "What this picture shows, for someone who cannot see it."}
           >
-            <Textarea
+            <CanvasText className="w-full rounded-md border border-rule p-2 text-sm"
               id="wb-alt"
               value={node.alt}
               rows={3}
               maxLength={MAX_ALT}
-              onChange={(event) => onChange({ alt: event.target.value })}
+              onValue={(alt) => onChange({ alt })}
             />
           </Field>
         </>
@@ -900,12 +911,12 @@ function NodeAttachments({
       {node.kind === "plain" && (
         <details open={!!node.description} className="text-graphite">
           <summary className="cursor-pointer text-xs">{t("Speaker notes")}</summary>
-          <Textarea
+          <CanvasText className="w-full rounded-md border border-rule p-2 text-sm"
             id="node-notes" aria-label={t("Speaker notes")}
             readOnly={!editable}
             rows={2}
             value={node.description}
-            onChange={(e) => patch({ description: e.target.value })}
+            onValue={(description) => patch({ description })}
           />
         </details>
       )}

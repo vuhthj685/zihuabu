@@ -2247,7 +2247,7 @@
   "Showing the first 1,600 matches. Refine your search before replacing.": "仅显示前 1600 条结果。请缩小搜索范围后再全部替换。",
   "Could not load your document. Retry before editing.": "暂时没能读取内容，请重新加载后再编辑。",
   "Retry loading": "重新读取",
-  "Name the node, then choose Add connected node to continue.": "输入名称，按回车确认。点「添加下一个节点」就能接着画。",
+  "Name the node, then choose Add connected node to continue.": "输入名称后，按 Ctrl 或 Command 加回车确认。点「添加下一个节点」继续。",
   "Reset zoom": "双击恢复原始大小",
   "Edit name": "修改名称",
   "Insert content": "插入内容",
@@ -2526,5 +2526,8 @@
   "Canvas templates": "从模板新建画布",
   "Blank canvas": "空白画布",
   "Image, video or file": "图片、视频或文件",
-  "Rotation": "旋转角度"
+  "Rotation": "旋转角度",
+  "Enter to add a line, Ctrl or Command + Enter to finish": "回车换行，Ctrl 或 Command 加回车完成",
+  "Enter to move down, Shift or Alt + Enter for a new line": "回车移到下一格，Shift 或 Alt 加回车换行",
+  "Button label": "按钮文字"
 }

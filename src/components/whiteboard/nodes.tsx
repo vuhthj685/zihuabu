@@ -10,13 +10,14 @@ import { youtubeId } from "@/lib/links/page"
 import { codeLinkOf, codeLinkText } from "@/lib/whiteboard/code-link"
 import { iconLabel, iconNode } from "@/lib/whiteboard/icons"
 import { paperInk } from "@/lib/whiteboard/colors"
+import { CanvasText, multilineTextClass } from "./canvas-text"
 import { Sticky,NoteResizer } from "./sticky"
 
 import { MAX_NODE_SIDE, MIN_NODE_SIZE } from "@/lib/whiteboard/limits"
 import { attachmentFormat } from "@/lib/whiteboard/media"
 import { useMediaUrl } from "@/lib/whiteboard/media-urls"
 import { COLORS, DEFAULT_SIZE, linkPictureHeight, type DocType, type WbNode } from "@/lib/whiteboard/schema"
-import { linesThatFit, shapeGeometry, type Point, type Side } from "@/lib/whiteboard/shapes"
+import { nodeContentArea, shapeGeometry, type Point, type Side } from "@/lib/whiteboard/shapes"
 import type { FlowNode, Upload } from "@/lib/whiteboard/use-whiteboard"
 import { cn } from "@/lib/utils"
 
@@ -234,25 +235,25 @@ function NameField({ id, title, className }: { id: string; title: string; classN
   }
 
   return (
-    <textarea
+    <CanvasText
       ref={field}
       aria-label={translate("Name")}
       placeholder={translate("Name")}
       rows={1}
+      aria-keyshortcuts="Control+Enter Meta+Enter"
+      title={translate("Enter to add a line, Ctrl or Command + Enter to finish")}
       value={value}
       maxLength={200}
       className={cn(
         "nodrag nopan nowheel pointer-events-auto field-sizing-content w-full max-h-full max-w-full cursor-text resize-none bg-transparent text-center outline-none placeholder:text-graphite",
         className
       )}
-      onChange={(event) => {
-        const next = event.target.value
+      onValue={(next) => {
         setValue(next)
         rename(id, next)
       }}
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.keyCode === 229) return
-        if (event.key === "Enter" && event.shiftKey) {
+        if (event.key === "Enter" && !event.ctrlKey && !event.metaKey) {
           event.stopPropagation()
           return
         }
@@ -277,8 +278,6 @@ function ringBox(shape: WbNode["shape"], { width, height }: { width: number; hei
   return { x: -dx, y: -dy, width: width + dx * 2, height: height + dy * 2 }
 }
 
-const LINE_HEIGHT = 17.875
-const PATH_ROOM = 14.5
 
 export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowNode>) {
   const translate = useTranslations()
@@ -309,10 +308,8 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
     updateNodeInternals(id)
   }, [id, wb.shape, updateNodeInternals])
 
-  // The name gives way before the folder path does: two lines with a path,
-  // three without, and never more than the shape has room for.
   const isPin = wb.id.split("/").at(-1)!.startsWith("pin:") || wb.id.includes("/pin%3A")
-  const lines = linesThatFit(geometry.text.height - (wb.path ? PATH_ROOM : 0), wb.fontSize ? wb.fontSize * 1.375 : LINE_HEIGHT, wb.path ? 2 : 3)
+  const area = nodeContentArea(wb.shape, box)
 
   return (
     <div className={cn("group/node relative size-full text-center text-[13px] leading-snug font-medium",
@@ -368,21 +365,21 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
           />
         )}
       </svg>
-      {wb.block?<ContentBlock node={wb} heading={naming===id?<NameField id={id} title={wb.title}/>:<span data-name="" className="truncate">{wb.title}</span>}/>:<div
+      {wb.block?<ContentBlock node={wb} area={area} heading={naming===id?<NameField id={id} title={wb.title}/>:<span data-name="" className={multilineTextClass}>{wb.title}</span>}/>:<div
         className="pointer-events-none absolute flex flex-col items-center justify-center gap-0.5"
         style={{
           color: paperInk(wb.fillHex,wb.fillOpacity),
-          left: geometry.text.x,
-          top: geometry.text.y,
-          width: geometry.text.width,
-          height: geometry.text.height,
+          left: area.x,
+          top: area.y,
+          width: area.width,
+          height: area.height,
           ...(naming===id?{fontSize:wb.fontSize,fontWeight:wb.textStyle==="bold"?700:undefined,fontStyle:wb.textStyle==="italic"?"italic":undefined}:{}),
         }}
       >
         {!isPin && (naming === id ? (
           <NameField id={id} title={wb.title} className={wb.textAlign==="left"?"text-left":wb.textAlign==="right"?"text-right":""} />
         ) : (
-          <span data-name="" className="pointer-events-auto line-clamp-3 max-w-full whitespace-pre-wrap break-words" style={{ WebkitLineClamp: lines, fontSize: wb.fontSize, textAlign: wb.textAlign,
+          <span data-name="" className={cn("pointer-events-auto max-w-full", multilineTextClass)} style={{ fontSize: wb.fontSize, textAlign: wb.textAlign,
             fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}>
             {wb.title || translate("Untitled")}
           </span>
@@ -432,14 +429,14 @@ export function TextNode({ id, data, selected, width }: NodeProps<FlowNode>) {
         handleClassName="!size-2 !rounded-[2px] !border-cobalt !bg-sheet"
       />
       <h3
-        data-name="" className="font-heading text-lg leading-tight font-semibold whitespace-pre-wrap break-words"
+        data-name="" className="font-heading text-lg leading-tight font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]"
         style={{ color: wb.strokeHex ?? (wb.color === "default" ? undefined : color.text), fontSize: wb.fontSize, textAlign: wb.textAlign,
           fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}
       >
         {naming === id ? <NameField id={id} title={wb.title} className="text-left" /> : wb.title || translate("Untitled")}
       </h3>
       {wb.description ? (
-        <p className="text-[13px] leading-relaxed whitespace-pre-wrap break-words text-graphite">
+        <p className="text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-graphite">
           {wb.description}
         </p>
       ) : (
@@ -492,7 +489,7 @@ export function GroupNode({ data, selected, width }: NodeProps<FlowNode>) {
       {wb.title && (
         // A tab on the top edge, like the label on a folder.
         <div
-          className="pointer-events-auto absolute -top-px left-3 max-w-[calc(100%-1.5rem)] -translate-y-1/2 truncate rounded-[5px] border bg-sheet px-1.5 py-px font-mono text-[10px] font-medium tracking-wide uppercase"
+          className="pointer-events-auto absolute -top-px left-3 max-w-[calc(100%-1.5rem)] -translate-y-1/2 whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[5px] border bg-sheet px-1.5 py-px font-mono text-[10px] font-medium tracking-wide uppercase"
           style={{ borderColor: border, color: tinted ? color.text : "var(--graphite)" }}
         >
           {wb.title}
@@ -523,9 +520,9 @@ export function MediaNode({ data, selected, width }: NodeProps<FlowNode>) {
       >
         {upload ? <Uploading wb={wb} upload={upload} /> : <Media wb={wb} />}
       </div>
-      {wb.title && !attachment && (
-        <p className="pointer-events-none absolute inset-x-0 top-full mt-1.5 line-clamp-2 text-center text-xs leading-snug break-words text-graphite">
-          {wb.title}
+      {(attachment ? wb.description : wb.title) && (
+        <p className="pointer-events-none absolute inset-x-0 top-full mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere] text-center text-xs leading-snug break-words text-graphite">
+          {attachment ? wb.description : wb.title}
         </p>
       )}
       <Corner wb={wb} at={{ x: width ?? wb.width ?? DEFAULT_SIZE.media.width!, y: 0 }} />
@@ -618,7 +615,7 @@ function Media({ wb }: { wb: WbNode }) {
     return (
       <div className="flex size-full flex-col items-center justify-center gap-1 bg-paper p-2 text-center text-xs text-graphite">
         <ImageOff aria-hidden className="size-5" />
-        <span className="line-clamp-2">{translate("This file cannot be shown")}</span>
+        <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{translate("This file cannot be shown")}</span>
       </div>
     )
   if (!url) return <div aria-busy className="size-full animate-pulse bg-paper" />
@@ -626,7 +623,7 @@ function Media({ wb }: { wb: WbNode }) {
     const name = wb.title || `${translate("File")}.${attachment.extension}`
     return <div className="flex size-full items-center gap-2 p-2">
       <FileText aria-hidden className="size-6 shrink-0 text-cobalt" />
-      <span className="min-w-0 flex-1 truncate text-xs" title={name}>{name}</span>
+      <span className="min-w-0 flex-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-xs" title={name}>{name}</span>
       <a href={url} download={name} className="nodrag rounded p-1 hover:bg-accent" aria-label={translate("Download {0}", name)}
         onClick={(event) => event.stopPropagation()}><Download aria-hidden className="size-4" /></a>
     </div>
@@ -737,7 +734,7 @@ export function LinkNode({ id, data, selected, width, height }: NodeProps<FlowNo
           </div>
         )}
         <div className="flex min-h-0 flex-1 flex-col gap-1 p-3 text-left">
-          <p className={cn("line-clamp-2 text-[13px] leading-snug font-semibold break-words", pending && "text-graphite")}>
+          <p className={cn("whitespace-pre-wrap [overflow-wrap:anywhere] text-[13px] leading-snug font-semibold break-words", pending && "text-graphite")}>
             {pending ? translate("Reading the page…") : wb.title || host}
           </p>
           {!picture && wb.description && (

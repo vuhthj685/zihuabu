@@ -1,5 +1,6 @@
+import { canvasNodeSize } from "./node-layout"
 import type { Doc } from "yjs"
-import { nodesMap, edgesMap, toYMap, patchYMap } from "./schema"
+import { nodesMap, edgesMap, toYMap, patchYMap, readNode, type WbNode } from "./schema"
 
 export const structures = { both: "Two sides", right: "Right tree", left: "Left tree", down: "Tree down", fish: "Fishbone" }
 export type TopicCommand =
@@ -18,6 +19,7 @@ export type TopicCommand =
   | "down"
   | "depth"
   | "layout"
+  | "reflow"
 export function topicFields(title: string, parent = "@", color = "blue") {
   return {
     kind: "plain",
@@ -140,12 +142,19 @@ export function editTopics(doc: Doc, id: string, action: TopicCommand, title = "
   const wires = new Map<string, string>()
   for (const [key, edge] of edges)
     if (edge.get("branch") && all.has(String(edge.get("target")))) wires.set(String(edge.get("target")), key)
+  const dimensions = new Map<string, ReturnType<typeof canvasNodeSize>>()
+  const dim = (key: string, prop: "width" | "height") => {
+    const node = nodes.get(key)
+    if (!node) return prop === "width" ? 160 : 56
+    const size = dimensions.get(key) ?? canvasNodeSize(readNode(key, node))
+    dimensions.set(key, size)
+    return size[prop] ?? (prop === "width" ? 160 : 56)
+  }
   const seen = new Set<string>()
   for (const origin of ids("@")) {
     const base = nodes.get(origin)!
     const layout = String(base.get("layout") || "both")
     const vertical = layout === "down"
-    const dim = (key: string, prop: "width" | "height") => Number(nodes.get(key)?.get(prop)) || (prop === "width" ? 160 : 56)
     const across = (key: string) => dim(key, vertical ? "height" : "width")
     const tall = (key: string) => dim(key, vertical ? "width" : "height")
     const visible = new Map<string, string[]>()
@@ -207,4 +216,19 @@ export function editTopics(doc: Doc, id: string, action: TopicCommand, title = "
     }
   }
   return result
+}
+
+
+// An edited topic may take more space. Lay out its branches in the same undo
+// step as the text change, and keep hand-positioned topics when the size did
+// not change.
+export function patchNodeAndTopics(doc: Doc, id: string, patch: Partial<WbNode>) {
+  const node = nodesMap(doc).get(id)
+  if (!node) return
+  const measure = node.has("topic") && ("title" in patch || "fontSize" in patch || "shape" in patch)
+  const before = measure ? canvasNodeSize(readNode(id, node)) : null
+  patchYMap(node, patch)
+  if (!before) return
+  const after = canvasNodeSize(readNode(id, node))
+  if (before.width !== after.width || before.height !== after.height) editTopics(doc, id, "reflow")
 }

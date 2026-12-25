@@ -1,3 +1,6 @@
+import { canvasNodeSize, NODE_LINE_HEIGHT } from "./node-layout"
+import { charWidth, textWidth, wrap } from "./wrap-text"
+export { charWidth } from "./wrap-text"
 import {blockText} from "./content"
 import { attachmentFormat } from "./media"
 import { capPaths, lineMaskBox, splineRoute, orthogonalPoints, parallelOffsets, polyline } from "./edge-path"
@@ -11,8 +14,8 @@ import { noteSvg } from "./note-svg"
 import { paperArt, noteLayout } from "./sticky"
 import { iconNode } from "./icons"
 import { MAX_NODE_SIDE } from "./limits"
-import { DEFAULT_SIZE, linkPictureHeight, singleEmoji, type ColorKey, type WbEdge, type WbNode } from "./schema"
-import { linesThatFit, shapeGeometry, type Box, type Point, type Side } from "./shapes"
+import { linkPictureHeight, singleEmoji, type ColorKey, type WbEdge, type WbNode } from "./schema"
+import { nodeContentArea, shapeGeometry, type Box, type Point, type Side } from "./shapes"
 import { sidesOf } from "./sides"
 
 // A whiteboard drawn as a standalone SVG string: no browser, no React Flow.
@@ -149,23 +152,6 @@ function mix(color: string, percent: number, base: string) {
 // There is no font to measure with, so a character's width is estimated
 // from its class, in ems. The estimates lean wide: text that wraps a little
 // early looks fine, and text that runs out of its box does not.
-export function charWidth(char: string, mono: boolean) {
-  if (mono) return 0.62
-  if (/[\u2E80-\uFFFF]/.test(char) || char.length > 1) return 1.05
-  if (/[ijl.,:;'|!]/.test(char)) return 0.28
-  if (/[ftrI()[\]{}\-/\\ "*]/.test(char)) return 0.37
-  if (/[MW@%]/.test(char)) return 0.96
-  if (/[mw]/.test(char)) return 0.84
-  if (/[A-Z0-9#&?]/.test(char)) return 0.7
-  return 0.58
-}
-
-function textWidth(text: string, fontSize: number, mono = false) {
-  let ems = 0
-  for (const char of text) ems += charWidth(char, mono)
-  return ems * fontSize
-}
-
 // Cuts `text` so that it fits, ending in an ellipsis when something was cut.
 function truncate(text: string, maxWidth: number, fontSize: number, mono = false) {
   if (textWidth(text, fontSize, mono) <= maxWidth) return text
@@ -174,34 +160,7 @@ function truncate(text: string, maxWidth: number, fontSize: number, mono = false
   return `${chars.join("").trimEnd()}…`
 }
 
-// Wraps at spaces, keeps the author's line breaks, and breaks a word only
-// when it is wider than a whole line (a URL, say), as `break-words` does.
-function wrap(text: string, maxWidth: number, fontSize: number) {
-  const lines: string[] = []
-  for (const paragraph of text.split("\n")) {
-    let line = ""
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      const candidate = line ? `${line} ${word}` : word
-      if (textWidth(candidate, fontSize) <= maxWidth) {
-        line = candidate
-        continue
-      }
-      if (line) lines.push(line)
-      line = ""
-      for (const char of word) {
-        if (line && textWidth(line + char, fontSize) > maxWidth) {
-          lines.push(line)
-          line = ""
-        }
-        line += char
-      }
-    }
-    lines.push(line)
-  }
-  return lines
-}
 
-// At most `max` lines; the last one says that more was left out.
 function clampLines(lines: string[], max: number, maxWidth: number, fontSize: number) {
   if (lines.length <= max) return lines
   const kept = lines.slice(0, max)
@@ -280,12 +239,12 @@ function placeNodes(nodes: WbNode[]) {
 
     // DEFAULT_SIZE leaves one thing open, a text node's height, and that
     // follows its text: a stored height is only a floor.
-    const fallback = DEFAULT_SIZE[node.kind]
-    const width = clamp(node.width ?? fallback.width ?? 0, 1, MAX_NODE_SIZE)
+    const size = canvasNodeSize(node)
+    const width = clamp(size.width ?? 0, 1, MAX_NODE_SIZE)
     const text = node.kind === "text" ? layoutTextNode(node, width) : null
     const height = text
       ? Math.max(textNodeHeight(text), node.height ?? 0)
-      : clamp(node.height ?? fallback.height ?? 0, 1, MAX_NODE_SIZE)
+      : clamp(size.height ?? 0, 1, MAX_NODE_SIZE)
 
     placed.set(node.id, {
       node,
@@ -434,24 +393,19 @@ function plainNode(placed: Placed, palette: Palette) {
   const stroke = node.strokeHex ?? (tinted ? COLORS[node.color].stroke : mix(palette.ink, 55, palette.sheet))
   const fill = node.fillHex ?? (tinted ? mix(COLORS[node.color].stroke, 9, palette.sheet) : palette.sheet)
   const geometry = shapeGeometry(node.shape, box)
-  const area = geometry.text
+  const area = nodeContentArea(node.shape, box)
 
   const fontSize = node.fontSize ?? PLAIN_TEXT.fontSize
-  const lineHeight = node.fontSize ? fontSize * 1.375 : PLAIN_TEXT.lineHeight
+  const lineHeight = fontSize * NODE_LINE_HEIGHT
   const inner = Math.max(area.width, fontSize)
-  // A node that stands for a repository folder says which one under its
-  // name, as on the canvas: the name gives way first (two lines, not three),
-  // and the path is one truncated line.
   const path = node.path ? truncate(node.path, inner, PATH_TEXT.fontSize, true) : null
   const pathRoom = path ? PATH_TEXT.lineHeight + PATH_TEXT.gap : 0
-  const lines = clampLines(
-    node.id.startsWith("pin:") ? [] : wrap([node.title,...(node.tags??[]),node.block&&blockText(node.block)].filter(Boolean).join(" · ") || "Untitled", inner, fontSize),
-    linesThatFit(area.height - pathRoom, lineHeight, path ? 2 : node.block?30:PLAIN_TEXT.maxLines),
-    inner,
-    fontSize
-  )
+  const title = [node.title, ...(node.tags ?? []), node.block && blockText(node.block)].filter(Boolean).join("\n")
+  const lines = node.id.startsWith("pin:") ? [] : wrap(title || "Untitled", inner, fontSize)
+  const drawLineHeight = Math.min(lineHeight, Math.max(1, (area.height - pathRoom) / Math.max(1, lines.length)))
+  const drawFont = Math.min(fontSize, drawLineHeight / NODE_LINE_HEIGHT)
   const middle = area.x + area.width / 2
-  const top = area.y + (area.height - lines.length * lineHeight - pathRoom) / 2
+  const top = area.y + (area.height - lines.length * drawLineHeight - pathRoom) / 2
   const textX = node.textAlign === "left" ? area.x : node.textAlign === "right" ? area.x + area.width : middle
   const anchor = node.textAlign === "left" ? "start" : node.textAlign === "right" ? "end" : "middle"
   const style = node.textStyle === "italic" ? ' font-style="italic"' : ""
@@ -476,8 +430,8 @@ function plainNode(placed: Placed, palette: Palette) {
     textLines(lines, {
       x: textX,
       top,
-      lineHeight,
-      fontSize,
+      lineHeight: drawLineHeight,
+      fontSize: drawFont,
       attributes: `text-anchor="${anchor}" font-weight="${weight}" fill="${paperInk(node.fillHex,node.fillOpacity)??palette.ink}"${style}`,
     }) +
     (path
@@ -515,10 +469,13 @@ function textNode(placed: Placed, palette: Palette) {
   )
 }
 
-const CAPTION = { fontSize: 12, lineHeight: 16.5, gap: 6, maxLines: 2 }
+const CAPTION = { fontSize: 12, lineHeight: 16.5, gap: 6 }
 
-const captionLines = (node: WbNode, width: number) =>
-  node.title ? clampLines(wrap(node.title, width, CAPTION.fontSize), CAPTION.maxLines, width, CAPTION.fontSize) : []
+const captionLines = (node: WbNode, width: number) => {
+  const file = node.mediaPath && attachmentFormat(node.mediaPath)
+  const caption = file ? [node.title, node.description].filter(Boolean).join("\n") : node.title
+  return caption ? wrap(caption, width, CAPTION.fontSize) : []
+}
 
 // How far a media node's caption hangs below its box.
 const captionReach = ({ node, box }: Placed) => {
@@ -612,13 +569,17 @@ function groupNode(placed: Placed, palette: Palette) {
     const badges = badgeCount(node)
     const room =
       box.width - TAB.inset * 2 - TAB.paddingX * 2 - (badges ? badges * (MARK_SIZE + MARK_GAP) - MARK_SIZE / 2 : 0)
-    const label = truncate(node.title.toUpperCase(), Math.max(room, TAB.fontSize), TAB.fontSize, true)
+    const lines = wrap(node.title.toUpperCase(), Math.max(room - 20, TAB.fontSize), TAB.fontSize)
+    const height = TAB.height + 13 * (lines.length - 1)
+    const label = [...lines].sort((a, b) => b.length - a.length)[0]
     const width = textWidth(label, TAB.fontSize, true) + [...label].length * TAB.tracking + TAB.paddingX * 2
     const x = box.x + TAB.inset
-    const y = box.y - TAB.height / 2
+    const y = box.y - height / 2
     tab =
-      `<rect x="${n(x + 0.5)}" y="${n(y + 0.5)}" width="${n(width - 1)}" height="${TAB.height - 1}" rx="5" fill="${palette.sheet}" stroke="${border}"/>` +
-      `<text x="${n(x + TAB.paddingX)}" y="${n(y + TAB.height / 2 + TAB.fontSize * 0.35)}" font-family="${MONO}" font-size="${TAB.fontSize}" font-weight="500" letter-spacing="${TAB.tracking}" fill="${wordColor(node.color, palette.graphite, palette)}">${escapeXml(label)}</text>`
+      `<rect x="${n(x + 0.5)}" y="${n(y + 0.5)}" width="${n(width - 1)}" height="${height - 1}" rx="5" fill="${palette.sheet}" stroke="${border}"/>` +
+      lines.map((line, index) =>
+        `<text x="${n(x + TAB.paddingX)}" y="${n(y + TAB.height / 2 + TAB.fontSize * 0.35 + index * 13)}" font-family="${MONO}" font-size="${TAB.fontSize}" font-weight="500" letter-spacing="${TAB.tracking}" fill="${wordColor(node.color, palette.graphite, palette)}">${escapeXml(line)}</text>`
+      ).join("")
   }
 
   return (
@@ -780,14 +741,15 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
   // The label, the code mark and the document mark share the middle of the
   // line, side by side, as they do on the canvas. Inside the label: the icon, the emoji,
   // then the words, whichever of them there are.
-  const text = edge.label ? truncate(edge.label.replace(/\s+/g, " "), 240, PILL.fontSize, true) : ""
+  const labels = edge.label ? wrap(edge.label, 230, PILL.fontSize) : []
+  const labelHeight = PILL.height + 15 * Math.max(0, labels.length - 1)
   // Whoever calls this read the document defensively (schema.ts); an emoji
   // is checked again all the same, since this is where it becomes an image.
   const emoji = singleEmoji(edge.emoji)
   const parts = [
     iconNode(edge.icon) ? PILL.icon : 0,
     emoji ? PILL.emoji : 0,
-    text ? textWidth(text, PILL.fontSize, true) : 0,
+    labels.length ? Math.max(...labels.map(text => textWidth(text, PILL.fontSize, true))) : 0,
   ].filter(Boolean)
   const pillWidth = parts.length
     ? parts.reduce((sum, part) => sum + part, 0) + (parts.length - 1) * PILL.gap + PILL.paddingX * 2
@@ -802,8 +764,8 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
 
   let label = ""
   if (pillWidth) {
-    const y = route.label.y - PILL.height / 2
-    label += `<rect x="${n(left + 0.5)}" y="${n(y + 0.5)}" width="${n(pillWidth - 1)}" height="${PILL.height - 1}" rx="5" fill="${palette.sheet}" stroke="${palette.rule}"/>`
+    const y = route.label.y - labelHeight / 2
+    label += `<rect x="${n(left + 0.5)}" y="${n(y + 0.5)}" width="${n(pillWidth - 1)}" height="${labelHeight - 1}" rx="5" fill="${palette.sheet}" stroke="${palette.rule}"/>`
     let x = left + PILL.paddingX
     if (iconNode(edge.icon)) {
       label += drawIcon(edge.icon, x, route.label.y - PILL.icon / 2, PILL.icon, wordColor(edge.color, palette.graphite, palette))
@@ -813,8 +775,10 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
       label += emojiText(emoji, x + PILL.emoji / 2, route.label.y, PILL.fontSize)
       x += PILL.emoji + PILL.gap
     }
-    if (text)
-      label += `<text x="${n(x)}" y="${n(route.label.y + PILL.fontSize * 0.35)}" font-family="${MONO}" font-size="${PILL.fontSize}" fill="${palette.graphite}">${escapeXml(text)}</text>`
+    labels.forEach((text, index) => {
+      const baseline = route.label.y + PILL.fontSize * 0.35 + (index - (labels.length - 1) / 2) * 15
+      label += `<text x="${n(x)}" y="${n(baseline)}" font-family="${MONO}" font-size="${PILL.fontSize}" fill="${palette.graphite}">${escapeXml(text)}</text>`
+    })
   }
   // Right to left from the end, as the canvas lines them up.
   let markX = left + total - MARK_SIZE / 2
@@ -825,7 +789,7 @@ function drawEdge(edge: WbEdge, placed: Map<string, Placed>, palette: Palette, i
   }
 
   const reach = route.reach.map((point) => ({ x: point.x - 6, y: point.y - 6, width: 12, height: 12 }))
-  if (total) reach.push({ x: left, y: route.label.y - PILL.height / 2, width: total, height: PILL.height })
+  if (total) reach.push({ x: left, y: route.label.y - labelHeight / 2, width: total, height: labelHeight })
   return { line, label, reach }
 }
 
@@ -940,12 +904,16 @@ export function renderWhiteboardSvg({
   // (the sheets behind, the mark and the tab above, a caption below), and
   // each edge.
   const extents = [
-    ...all.map((placed) => ({
+    ...all.map((placed) => {
+      const nameRoom = placed.node.kind === "group" ? TAB.height + 13 * (wrap(placed.node.title, Math.max(10, placed.box.width - 80), TAB.fontSize).length - 1) : MARK_SIZE
+      const above = Math.max(MARK_SIZE, nameRoom) / 2
+      return {
       x: placed.box.x,
-      y: placed.box.y - MARK_SIZE / 2,
+      y: placed.box.y - above,
       width: placed.box.width + STACK_REACH,
-      height: placed.box.height + MARK_SIZE / 2 + Math.max(STACK_REACH, captionReach(placed)),
-    })),
+      height: placed.box.height + above + Math.max(STACK_REACH, captionReach(placed)),
+      }
+    }),
     ...drawn.flatMap((edge) => edge.reach),
   ]
   const left = Math.min(...extents.map((box) => box.x))

@@ -224,9 +224,18 @@ export function ConnectorTools({
                 open(null)
               }}
             >
-              <input
+              <textarea
                 autoFocus
+                rows={2}
                 name="label"
+                aria-keyshortcuts="Control+Enter Meta+Enter"
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault()
+                    event.currentTarget.form?.requestSubmit()
+                  }
+                }}
                 maxLength={MAX_LABEL}
                 defaultValue={edge.label}
                 placeholder={t("Label")}

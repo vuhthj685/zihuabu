@@ -1,6 +1,7 @@
 import type { WhiteboardContents } from "@/lib/export/whiteboard"
 
-import { DEFAULT_SIZE, type WbEdge, type WbNode } from "./schema"
+import { canvasNodeSize } from "./node-layout"
+import type { WbEdge, WbNode } from "./schema"
 
 export type PortSide = "in" | "out"
 export type BoundaryPort = { id: string; edgeId: string; side: PortSide; title: string; detached?: boolean }
@@ -43,8 +44,8 @@ export function absoluteFrames(nodes: WbNode[]) {
       y += ancestor.y
       parent = ancestor.parentId
     }
-    const size = DEFAULT_SIZE[node.kind]
-    return [node.id, { x, y, width: node.width ?? size.width ?? 160, height: node.height ?? size.height ?? 52 }]
+    const size = canvasNodeSize(node)
+    return [node.id, { x, y, width: size.width ?? 160, height: size.height ?? 52 }]
   }))
 }
 

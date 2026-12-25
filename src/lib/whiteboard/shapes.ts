@@ -358,3 +358,18 @@ export function shapeGeometry(shape: NodeShape, box: Box): ShapeGeometry {
 // How many lines of a title fit in `height`, between one and `most`.
 export const linesThatFit = (height: number, lineHeight: number, most: number) =>
   Math.min(most, Math.max(1, Math.floor(height / lineHeight)))
+
+// Keep rectangular editors and ordinary text inside the visible outline.
+export function nodeContentArea(shape: NodeShape, box: Box): Box {
+  const { width, height } = box
+  if (shape === "ellipse") return inset(box, Math.max(13, width * .17), Math.max(9, height * .17))
+  if (shape === "diamond") return inset(box, width * .26 + 2, height * .26 + 2)
+  if (shape === "hexagon") return inset(box, Math.min(height * .29, width / 4) + 5, 9)
+  if (shape === "parallelogram") return inset(box, Math.min(height * .4, width / 4) + 5, 9)
+  if (shape === "cloud") return inset(box, width * .24, height * .34, width * .2, height * .21)
+  if (shape === "rounded") {
+    const radius = Math.min(width, height) / 2
+    return inset(box, Math.max(13, radius * .62), Math.max(9, radius * .12))
+  }
+  return shapeGeometry(shape, box).text
+}
