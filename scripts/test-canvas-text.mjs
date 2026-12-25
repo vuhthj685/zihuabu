@@ -21,10 +21,11 @@ export async function testCanvasText(browser, url, errors) {
       await click("新建", sidebar)
       await page.getByRole("menuitem", { name: "空白画布", exact: true }).click()
       await expect(node).toHaveCount(0)
-      await expect.poll(() => page.evaluate(() => !!document.elementFromPoint(820, 450)?.closest(".react-flow__pane"))).toBe(true)
+      await expect(page.locator(".react-flow__pane")).toBeVisible()
     }
     async function insert(name) {
-      await page.mouse.dblclick(820, 450)
+      await click("插入内容")
+      await expect(menu).toBeVisible()
       await menu.getByRole("textbox").fill(name)
       await click(name, menu)
       await expect(node).toHaveCount(1)
@@ -82,7 +83,6 @@ export async function testCanvasText(browser, url, errors) {
 
     await board()
     await insert("节点")
-    await node.locator("[data-name]").dblclick()
     const title = node.getByRole("textbox")
     await title.fill("正面图")
     for (const line of content.split("\n").slice(1)) {
