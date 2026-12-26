@@ -1,4 +1,6 @@
+import {testSafety} from "./test-safety.mjs"
 import {testCanvasText} from "./test-canvas-text.mjs"
+import { testChildOutline } from "./test-child-outline.mjs"
 import {testWorkspace} from "./test-workspace.mjs"
 import assert from "node:assert/strict"
 import { strToU8, zipSync } from "fflate"
@@ -50,7 +52,7 @@ try {
     await page.mouse.up()
   }
   async function fit() {
-    await button("适应窗口").click()
+    await button("显示全部内容").click()
     await page.waitForTimeout(500)
   }
   page.setDefaultTimeout(6500)
@@ -59,7 +61,7 @@ try {
     await button("试用示例").click()
     const quote = node("制作报价"),
       inner = node("确认需求")
-    await button("原地展开子画布", quote).click()
+    await button("展开子画布", quote).click()
     await expect(inner).toBeVisible()
     await fit()
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
@@ -83,7 +85,7 @@ try {
     await expect.poll(relative).toEqual(b)
     await page.keyboard.press("ControlOrMeta+Shift+z")
     await expect.poll(relative).toEqual(local)
-    await expect(page.getByText("已保存", { exact: true })).toBeVisible()
+    await expect(page.getByText("已保存到本机", { exact: true })).toBeVisible()
     await page.reload()
     await expect(inner).toBeVisible()
     assert.deepEqual(await relative(), local)
@@ -94,7 +96,7 @@ try {
     await field.fill("需求核对完毕")
     await page.keyboard.press("Control+Enter")
     await expect(node("需求核对完毕")).toBeVisible()
-    await button("命令面板").click()
+    await button("快捷操作").click()
     await page
       .getByRole("dialog")
       .getByRole("button", { name: /^更多导出格式/ })
@@ -123,8 +125,8 @@ try {
       { name: "工时.txt", mimeType: "text/plain", buffer: Buffer.from("生产工时") },
       { name: "样板.xyz", mimeType: "application/octet-stream", buffer: Buffer.from([11, 28, 31]) },
     ])
-    await expect(page.getByText("样板.xyz", { exact: true })).toBeVisible()
-    await expect(page.getByText("已保存", { exact: true })).toBeVisible()
+    await expect(page.locator("[data-attachments]").getByText("样板.xyz", { exact: true })).toBeVisible()
+    await expect(page.getByText("已保存到本机", { exact: true })).toBeVisible()
     // Abort one actual IndexedDB transaction in this disposable test profile.
     // Both the new branch and the staged changes to the source must roll back.
     await page.evaluate(() => {
@@ -149,7 +151,7 @@ try {
     await node("核算成本").click()
     await expect(page.locator("[data-object-settings]")).toHaveCount(0)
     await button("属性设置").click()
-    await expect(page.getByText("样板.xyz", { exact: true })).toBeVisible()
+    await expect(page.locator("[data-attachments]").getByText("样板.xyz", { exact: true })).toBeVisible()
     console.log("PASS: failed transfer rolled back")
     page.once("dialog", (d) => d.accept("成本明细"))
     await button("排版").click()
@@ -160,7 +162,7 @@ try {
     await node("核算成本").click()
     await expect(page.locator("[data-object-settings]")).toHaveCount(0)
     await button("属性设置").click()
-    await expect(page.getByText("样板.xyz", { exact: true })).toBeVisible()
+    await expect(page.locator("[data-attachments]").getByText("样板.xyz", { exact: true })).toBeVisible()
     await button("排版").click()
     await button("移到上一级").click()
     await expect.poll(() => node("核算成本").getAttribute("data-id")).not.toContain("/")
@@ -168,11 +170,11 @@ try {
     await expect(node("核算成本")).toBeVisible()
     await fit()
     console.log("PASS: linked shape pack, promote, reload")
-    await button("命令面板").click()
+    await button("快捷操作").click()
     const zip = page.waitForEvent("download")
     await page
       .getByRole("dialog")
-      .getByRole("button", { name: /^导出项目/ })
+      .getByRole("button", { name: /^备份整个项目/ })
       .click()
     const file = await zip
     const other = await browser.newPage({ viewport: { width: 1500, height: 900 } })
@@ -304,14 +306,14 @@ try {
       const canvas = await fresh.locator(".react-flow").boundingBox()
       return box && panel && canvas && box.x >= canvas.x && box.x + box.width < panel.x
     }).toBe(true)
-    await click("命令面板")
+    await click("快捷操作")
     const command = fresh.getByRole("dialog").locator("input")
     await command.fill("新建画布")
     await command.dispatchEvent("keydown", { key: "Enter", isComposing: true })
     await expect(command).toBeVisible()
     await fresh.keyboard.press("Escape")
     await expect(fresh.getByRole("dialog")).toHaveCount(0)
-    await expect(fresh.getByText("已保存", { exact: true })).toBeVisible()
+    await expect(fresh.getByText("已保存到本机", { exact: true })).toBeVisible()
     console.log("PASS: blank project, connected nodes, unobstructed selection, composition guard")
 
     // A write failure must not turn into a successful download of stale data.
@@ -332,12 +334,13 @@ try {
     await fieldOnCanvas.fill("验收交付")
     await fieldOnCanvas.press("Control+Enter")
     await expect(button("重新保存", fresh)).toBeVisible()
-    await click("导出项目")
+    await click("导出")
+    await fresh.getByRole("menuitem",{name:"备份整个项目"}).click()
     await expect(fresh.getByText(/最新修改还没保存/)).toBeVisible()
     assert.equal(downloads.length, 0)
     await fresh.evaluate(() => window.restoreWrites())
     await click("重新保存")
-    await expect(fresh.getByText("已保存", { exact: true })).toBeVisible()
+    await expect(fresh.getByText("已保存到本机", { exact: true })).toBeVisible()
     await fresh.reload()
     await expect(fresh.locator(".react-flow__node").filter({ hasText: "验收交付" })).toBeVisible()
     const raw = Buffer.from([0, 128, 32, 255])
@@ -349,7 +352,8 @@ try {
     await attachmentLink.click()
     assert.deepEqual(await readFile(await (await original).path()), raw)
     const backup = fresh.waitForEvent("download")
-    await click("导出项目")
+    await click("导出")
+    await fresh.getByRole("menuitem",{name:"备份整个项目"}).click()
     const payload = await readFile(await (await backup).path())
     console.log("PASS: failed write, export guard, retry, reload, generic file download")
 
@@ -361,22 +365,23 @@ try {
     await picker.setInputFiles({ name: "错误文件.zip", mimeType: "application/zip", buffer: raw })
     await expect(phone.getByRole("alert")).toBeVisible()
     await picker.setInputFiles({ name: "备份.zip", mimeType: "application/zip", buffer: payload })
-    await expect(phone.getByText("验收交付", { exact: true })).toBeVisible()
-    await expect(phone.getByText("配套图纸.xyz", { exact: true })).toBeVisible()
+    await expect(phone.locator(".react-flow__node").getByText("验收交付", { exact: true })).toBeVisible()
+    await expect(phone.locator(".react-flow__node").getByText("配套图纸.xyz", { exact: true })).toBeVisible()
     await button("画笔", phone).tap()
-    const fitBounds = await button("适应窗口", phone).boundingBox()
+    const fitBounds = await button("显示全部内容", phone).boundingBox()
     const tools = await phone.locator(".canvas-tools").boundingBox()
     assert.ok(fitBounds.x + fitBounds.width < tools.x && tools.x + tools.width <= 360)
     await button("画笔", phone).tap()
     await button("移到回收站", phone).tap()
     await button("撤销", phone.locator("[data-sonner-toast]")).tap()
-    await expect(phone.getByText("验收交付", { exact: true })).toBeVisible()
+    await expect(phone.locator(".react-flow__node").getByText("验收交付", { exact: true })).toBeVisible()
     await phone.goto(url)
     await button("移到回收站", phone).tap()
     await button("撤销", phone.locator("[data-sonner-toast]")).tap()
     await expect(button("收藏项目", phone)).toBeVisible()
     await phone.close()
-    const direct = fresh.url()
+    const currentCanvas = await fresh.locator('nav a[aria-current="page"]').getAttribute("href")
+    const direct = new URL(currentCanvas, fresh.url()).href
     await fresh.goto(url)
     await click("移到回收站")
     await fresh.getByLabel("筛选项目").selectOption("Trash")
@@ -391,17 +396,19 @@ try {
     await click("彻底删除")
     await expect(fresh.getByRole("alert")).toContainText("删除失败")
     await secondTab.close()
-    await fresh.addInitScript(() => {
+    const segment = new URL(direct).hash.split("?")[0].split("/").at(-1)
+    const activeCode = /^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(segment) ? segment.replaceAll("-", "").slice(0, 16) : segment.slice(-16)
+    await fresh.addInitScript((expectedCode) => {
       Object.defineProperty(window, "localStorage", { get() { throw Error("preferences disabled") } })
       const get = IDBObjectStore.prototype.get
       IDBObjectStore.prototype.get = function (...args) {
-        if (this.name === "states") {
+        if (this.name === "states" && String(args[0]).replaceAll("-", "").slice(0,16) === expectedCode) {
           IDBObjectStore.prototype.get = get
           throw Error("temporary read failure")
         }
         return get.apply(this, args)
       }
-    })
+    }, activeCode)
     // Load a direct workspace link with preferences blocked. The first read
     // fails, then a deliberate retry must recover the real saved content.
     await fresh.goto("about:blank")
@@ -416,6 +423,8 @@ try {
   else if (!process.env.ONLY_BENCH || process.env.WORKSPACE_ONLY) {
     await testWorkspace(browser, url, errors)
     await testCanvasText(browser, url, errors)
+    await testChildOutline(browser, url, errors)
+    await testSafety(browser, url, errors)
   }
   if (process.env.BENCH) {
     const count = Number(process.env.BENCH)

@@ -11,6 +11,7 @@ import { boundaryIdentity, boundaryPositions, externalPorts, type BoundaryPort }
 import { composeScene, expandedIds, type Frame } from "@/lib/whiteboard/scene"
 import { retainDocument } from "@/lib/sync/use-document-sync"
 import { patchNodeAndTopics } from "@/lib/whiteboard/topics"
+import { readPreferences } from "@/lib/whiteboard/preferences"
 import { isLocked } from "@/lib/whiteboard/lock"
 import { UndoManager, type Doc } from "yjs"
 import { toast } from "sonner"
@@ -20,6 +21,7 @@ import { nodesMap, edgesMap, LOCAL_ORIGIN, patchYMap, toYMap, type WbEdge, type 
 import type { FlowEdge, FlowNode } from "@/lib/whiteboard/use-whiteboard"
 
 import { useWhiteboardActions } from "./actions-context"
+import { NameField } from "./nodes"
 
 export type NestedPreview = Frame
 
@@ -44,7 +46,7 @@ export function BoundaryNode({ data }: NodeProps<FlowNode>) {
 
 export function ExpandedCanvasNode({ id, data, selected }: NodeProps<FlowNode>) {
   const translate = useTranslations()
-  const { openObject, toggleExpansion } = useWhiteboardActions()
+  const { naming, openObject, toggleExpansion } = useWhiteboardActions()
   const shot = data.nested!
   const button = "nodrag nopan rounded p-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
   return (
@@ -54,7 +56,10 @@ export function ExpandedCanvasNode({ id, data, selected }: NodeProps<FlowNode>) 
         <button type="button" className={button} aria-label={translate("Fold this section")} onClick={() => toggleExpansion?.(id)}>
           <ChevronUp size={15} />
         </button>
-        <span className="flex-1 truncate text-xs font-semibold">{data.wb.title || translate("Whiteboard")}</span>
+        <div className="min-w-0 flex-1 truncate text-xs font-semibold">
+          {naming === id ? <NameField id={id} title={data.wb.title} className="text-left" /> :
+            <span data-name="">{data.wb.title || translate("Whiteboard")}</span>}
+        </div>
         <span className="text-xs text-graphite">{shot.count}</span>
         <button type="button" className={button} aria-label={translate("Open the whiteboard inside")} onClick={() => openObject(id)}>
           <ArrowUpRight size={15} />
@@ -77,7 +82,8 @@ export function useNestedCanvas(
   wb: ReturnType<typeof useWhiteboard>,
   root: Doc,
   editable: boolean,
-  showUnusedPorts = true
+  showUnusedPorts = true,
+  liveWhiteboards?: ReadonlySet<string>
 ) {
   const store = useDocumentStore()
   const translate = useTranslations()
@@ -90,13 +96,23 @@ export function useNestedCanvas(
   useEffect(() => () => cancelAnimationFrame(measureFrame.current), [])
   const [draft, setDraft] = useState(new Map<string, { x: number; y: number }>())
   const [pool] = useState(() => new Map<string, { doc: Doc; manager: UndoManager; close: () => void }>())
-  const [history] = useState(() => ({ past: [] as string[], future: [] as string[] }))
+  type Step = string | { childId:string; run: (redo:boolean)=>Promise<boolean> }
+  const [history] = useState(() => ({ past: [] as Step[], future: [] as Step[] }))
+  const pendingHistory=useRef(false)
+  const [, refreshHistory] = useState(0)
+  function record(step:Step) {
+    wb.undoManager.current?.stopCapturing()
+    history.past.push(step)
+    history.future.splice(0)
+    refreshHistory(n=>n+1)
+  }
   useEffect(() => {
     const manager = wb.undoManager.current
     const track = ({ origin }: { origin: unknown }) => {
       if (origin === LOCAL_ORIGIN) {
         history.past.push(boardId)
-        history.future.length = 0
+        history.future.splice(0)
+        refreshHistory(n=>n+1)
       }
     }
     manager?.on("stack-item-added", track)
@@ -107,17 +123,54 @@ export function useNestedCanvas(
       history.past.length = history.future.length = 0
     }
   }, [boardId, pool, history, wb.undoManager])
-  function undo(redo = false) {
-    if (!editable) return
-    const key = (redo ? history.future : history.past).pop()
-    if (key) (redo ? history.past : history.future).push(key)
-    if (!key || key === boardId) return redo ? wb.redo() : wb.undo()
-    const child = pool.get(key)
+  function undo(redo = false, requested?:Exclude<Step,string>) {
+    if (!editable || pendingHistory.current) return
+    const from=redo ? history.future : history.past
+    const to=redo ? history.past : history.future
+    // A notification can outlive the next edit. Only undo the deletion
+    // named by that notification, never whichever step happens to be last.
+    if(requested && !from.includes(requested))return
+    const step=requested ? from.splice(from.indexOf(requested),1)[0] : from.pop()
+    if(step && typeof step!=="string"){
+      pendingHistory.current=true
+      void step.run(redo).then(ok=>{
+        if(ok) to.push(step)
+        else from.push(step)
+      }).catch(()=>{from.push(step);toast.error(translate("This browser could not save the changes."))})
+        .finally(()=>{pendingHistory.current=false;refreshHistory(n=>n+1)})
+      return
+    }
+    if(step) to.push(step)
+    refreshHistory(n=>n+1)
+    if (!step || step === boardId) return redo ? wb.redo() : wb.undo()
+    const child = pool.get(step)
     if (child && !isLocked(child.doc)) {
       if (redo) child.manager.redo()
       else child.manager.undo()
     }
   }
+  useEffect(()=>{
+    const listener=(e:Event)=>{
+      const {board,step}=(e as CustomEvent<{board:string;step:Exclude<Step,string>}>).detail
+      if(board!==boardId)return
+      history.past.push(step)
+      history.future.splice(0)
+      refreshHistory(n=>n+1)
+    }
+    const restored=(e:Event)=>{
+      for(const stack of [history.past,history.future]){
+        const i=stack.findIndex(step=>typeof step!=="string"&&step.childId===(e as CustomEvent).detail)
+        if(i>=0)stack.splice(i,1)
+      }
+      refreshHistory(n=>n+1)
+    }
+    window.addEventListener("zihuabu-restored",restored)
+    window.addEventListener("zihuabu-history",listener)
+    return ()=>{
+      window.removeEventListener("zihuabu-restored",restored)
+      window.removeEventListener("zihuabu-history",listener)
+    }
+  },[boardId,history])
   const [inherited, setInherited] = useState<BoundaryPort[]>([])
   const parents = store.parentsOf?.(boardId) ?? []
   const parentKey = JSON.stringify(parents)
@@ -127,6 +180,7 @@ export function useNestedCanvas(
     if (data) for (const key of expandedIds(data.nodes)) wanted.add(key)
   }
   wanted.delete(boardId)
+  if (liveWhiteboards) for (const key of wanted) if (!liveWhiteboards.has(key)) wanted.delete(key)
   const expandedKey = JSON.stringify([...wanted].sort())
   useEffect(() => {
     if (!store.readWhiteboard) return
@@ -158,13 +212,15 @@ export function useNestedCanvas(
       manager.on("stack-item-added", ({ origin }) => {
         if (origin === LOCAL_ORIGIN) {
           history.past.push(key)
-          history.future.length = 0
+          history.future.splice(0)
+        refreshHistory(n=>n+1)
         }
       })
       // Deleting an inner shape must also trash its owned documents. Keep
       // that work in order when the user immediately undoes the deletion.
       let queue = Promise.resolve()
       const trash = new Map<string, string[]>()
+      let previous: WhiteboardContents | undefined
       const follow: Parameters<ReturnType<typeof nodesMap>["observe"]>[0] = (event, tx) => {
         if (tx.origin !== LOCAL_ORIGIN && tx.origin !== manager) return
         const removed: string[] = [],
@@ -174,10 +230,13 @@ export function useNestedCanvas(
           if (change.action === "add") returned.push(id)
         }
         if (!removed.length && !returned.length) return
+        const before = previous
         queue = queue
           .then(async () => {
             if (removed.length) {
-              const result = await store.trashHeld(key, removed)
+              const result = await store.trashHeld(key, removed, before?.nodes.filter(n=>removed.includes(n.id) && n.docId).map(({id,...node})=>({
+                id,mediaPath:null,recovery:{node,edges:before.edges.filter(e=>e.source===id||e.target===id).map(({id,...edge})=>[id,edge])}
+              })))
               if ("error" in result) throw Error(result.error)
               for (const child of result.documents)
                 if (child.parent_object_id) {
@@ -200,6 +259,7 @@ export function useNestedCanvas(
       edgesMap(doc).observe(follow)
       const refresh = () => {
         const data = readWhiteboard(doc)
+        previous = data
         setContents((prev) => new Map(prev).set(key, data))
       }
       let ready = provider.loaded
@@ -234,7 +294,7 @@ export function useNestedCanvas(
     for (const [id, { title, child }] of next) {
       const previous = lastTitles.current.get(id)
       if (child && previous?.child === child && previous.title !== title)
-        void store.renameChild?.(boardId, id, previous.title, title).catch(() => {})
+        void store.renameChild?.(boardId, id, previous.title, title, child).catch(() => {})
     }
     lastTitles.current = next
   }, [boardId, nodes, store])
@@ -329,11 +389,11 @@ export function useNestedCanvas(
       layers: wb.layers,
     }
     try {
-      return composeScene(boardId, data, contents)
+      return composeScene(boardId, data, liveWhiteboards ? new Map([...contents].filter(([id]) => liveWhiteboards.has(id))) : contents)
     } catch {
       return null
     }
-  }, [boardId, contents, expandedKey, nodes, wb.edges, wb.layers])
+  }, [boardId, contents, expandedKey, liveWhiteboards, nodes, wb.edges, wb.layers])
   const child = (id: string) => {
     const owner = scene?.owners.get(id)
     return owner && owner.board !== boardId ? owner : undefined
@@ -453,7 +513,8 @@ export function useNestedCanvas(
       const current = documentFor(owner.board)
       const previous = current && nodesMap(current).get(owner.original)?.get("title")
       if (typeof previous === "string" && previous !== fields.title) {
-        void store.renameChild?.(owner.board, owner.original, previous, fields.title).catch(() => {})
+        const childId = current && nodesMap(current).get(owner.original)?.get("docId")
+        if (typeof childId === "string") void store.renameChild?.(owner.board, owner.original, previous, fields.title, childId).catch(() => {})
       }
     }
     modify(
@@ -579,7 +640,7 @@ export function useNestedCanvas(
       const fields = { ...c, source: a.original, target: b.original, fixedSides: Boolean(c.sourceHandle || c.targetHandle) }
       const e = replace && edgesMap(doc).get(child(replace)!.original)
       if (e) patchYMap(e, fields)
-      else edgesMap(doc).set(crypto.randomUUID(), toYMap({ ...fields, shape, direction: "forward", startStyle: "open", endStyle: "open" }))
+      else edgesMap(doc).set(crypto.randomUUID(), toYMap({ ...fields, shape, direction: "forward", startStyle: "open", endStyle: "open", ...(readPreferences().rememberPaint?readPreferences().edgePaint:undefined) }))
     })
     return true
   }
@@ -610,7 +671,7 @@ export function useNestedCanvas(
   }
   return {
     edges: activeEdges,
-    nodes: liveNodes,
+    nodes: liveNodes, stableNodes:activeNodes, draft,
     scene,
     child,
     documentFor,
@@ -622,7 +683,7 @@ export function useNestedCanvas(
     nodeChanges,
     edgeChanges,
     seeds: ports.seeds,
-    undo,
+    undo, record, canUndo:!!history.past.length, canRedo:!!history.future.length,
     clear: () => setSelection(new Set()),
     select: (id: string) => setSelection(new Set([id])),
   }

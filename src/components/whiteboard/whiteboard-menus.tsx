@@ -57,7 +57,7 @@ export function WhiteboardTools({
   media,
   onAdd,
   onInsert,
-  onUndo,
+  onUndo, canUndo, canRedo,
   onRedo,
   onLock,
   onShortcuts,
@@ -66,6 +66,8 @@ export function WhiteboardTools({
   media: boolean
   onAdd: (addition: Addition) => void
   onInsert?:()=>void
+  canUndo?:boolean
+  canRedo?:boolean
   onUndo: () => void
   onRedo: () => void
   onLock: (locked: boolean) => void
@@ -81,8 +83,8 @@ export function WhiteboardTools({
       className="flex items-center gap-0.5 rounded-xl border border-rule bg-sheet p-1 shadow-sm"
     >
       {browserEdition && !locked && <>
-        <Button variant="ghost" size="icon" title={translate("Undo")} aria-label={translate("Undo")} onClick={onUndo}><Undo2 /></Button>
-        <Button variant="ghost" size="icon" title={translate("Redo")} aria-label={translate("Redo")} onClick={onRedo}><Redo2 /></Button>
+        <Button variant="ghost" size="icon" disabled={canUndo===false} title={translate("Undo")} aria-label={translate("Undo")} onClick={onUndo}><Undo2 /></Button>
+        <Button variant="ghost" size="icon" disabled={canRedo===false} title={translate("Redo")} aria-label={translate("Redo")} onClick={onRedo}><Redo2 /></Button>
       </>}
       {locked ? (
         <Tooltip>
@@ -126,6 +128,7 @@ export function WhiteboardTools({
           }
         />
         <DropdownMenuContent align="end" className="w-56">
+          {!browserEdition && <>
           <DropdownMenuItem disabled={locked} aria-keyshortcuts={`${MOD_ARIA}+Z`} onClick={onUndo}>
             <Undo2 />
             {translate("Undo")}
@@ -140,6 +143,7 @@ export function WhiteboardTools({
             </DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          </>}
           <DropdownMenuItem onClick={() => onLock(!locked)}>
             {locked ? <LockOpen /> : <Lock />}
             {locked ? translate("Unlock whiteboard") : translate("Lock whiteboard")}

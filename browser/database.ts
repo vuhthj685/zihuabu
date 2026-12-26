@@ -1,13 +1,15 @@
 import { applyUpdate,Doc,encodeStateAsUpdate,mergeUpdates } from "yjs"
 import { transferObjects, type TransferRequest } from "@/lib/whiteboard/transfer"
 import {replaceNoteText} from "@/lib/whiteboard/note-doc"
-import { nodesMap,toYMap,readNode } from "@/lib/whiteboard/schema"
+import {readLayers} from "@/lib/whiteboard/layers"
+import {isLocked} from "@/lib/whiteboard/lock"
+import { nodesMap,edgesMap,toYMap,readNode } from "@/lib/whiteboard/schema"
 import { mediaPath,parseMediaPath } from "@/lib/whiteboard/media"
 
 import type { ItemIcon } from "@/lib/item-icon"
 import type { PortableRows } from "@/lib/export/portable"
 
-export type BrowserDocument = Omit<PortableRows["documents"][number], "icon"> & { icon: ItemIcon | null; deleted: boolean }
+export type BrowserDocument = Omit<PortableRows["documents"][number], "icon"> & { icon: ItemIcon | null; deleted: boolean; deletedAt?: number; recovery?: import("@/lib/whiteboard/use-whiteboard").RecoveryCard }
 export type BrowserFolder = PortableRows["folders"][number] & { deleted: boolean }
 export type BrowserProject = { id: string; name: string; icon: ItemIcon | null; created?: number; modified?: number; template?: boolean; favorite?: boolean; trashed?: boolean; folders: BrowserFolder[]; documents: BrowserDocument[] }
 
@@ -122,9 +124,10 @@ export async function renameOwned(projectId:string, id:string, title:string) {
         applyUpdate(doc,load.result)
         const node=nodesMap(doc).get(card)
         if(node?.get("docId")===id){
+          if(isLocked(doc)||readLayers(doc).some(layer=>layer.locked&&node.get("layer")===layer.id)){tx.abort();return}
           if(node.get("note")){
             const note=readNode(card,node)
-            if(!note.note||note.note.locked)return
+            if(!note.note||note.note.locked){tx.abort();return}
             const first=note.title.split("\n")[0],start=first.startsWith("☑ ")?2:0
             const result=replaceNoteText(note,[{start,from:first.slice(start),to:title}])
             if(!result)return
@@ -313,4 +316,53 @@ export async function transferBoardItems(projectId: string, request: TransferReq
   }
   await committed(tx)
   return { project: next!, childId }
+}
+
+// Restore the index and the card together. Never overwrite a later link
+// or recreate an edge whose other endpoint has since been removed.
+export async function restoreDocument(projectId:string,id:string) {
+  const tx=(await open()).transaction(["projects","states"],"readwrite")
+  const projects=tx.objectStore("projects"),states=tx.objectStore("states")
+  const request=projects.get(projectId)
+  let saved!:BrowserProject
+  request.onsuccess=()=>{
+    const project=request.result as BrowserProject|undefined
+    const row=project?.documents.find(item=>item.id===id)
+    if(!project||!row||project.trashed){tx.abort();return}
+    saved=project
+    if(!row.deleted)return
+    const board=row.parent_document_id, card=row.parent_object_id
+    const finish=()=>{
+      row.deleted=false
+      delete row.recovery
+      delete row.deletedAt
+      project.modified=Date.now()
+      projects.put(project,projectId)
+    }
+    if(!board||!card){finish();return}
+    const load=states.get(board)
+    load.onsuccess=()=>{
+      const doc=new Doc()
+      try{
+        if(load.result)applyUpdate(doc,load.result)
+        const nodes=nodesMap(doc),edges=edgesMap(doc)
+        const current=nodes.get(card)
+        if(current && current.get("docId")!==id) row.parent_object_id=null
+        else if(!current && row.recovery && row.recovery.node.docId===id){
+          const {node,edges:links}=row.recovery
+          if(isLocked(doc)||readLayers(doc).some(layer=>layer.locked&&node.layer===layer.id)){tx.abort();return}
+          if(node.parentId && !nodes.has(String(node.parentId))) delete node.parentId
+          nodes.set(card,toYMap(node))
+          for(const [key,edge] of links){
+            if(!edges.has(key)&&nodes.has(String(edge.source))&&nodes.has(String(edge.target)))
+              edges.set(key,toYMap(edge))
+          }
+          states.put(encodeStateAsUpdate(doc),board)
+        }else if(!current && row.kind==="standard" && !edges.has(card))row.parent_object_id=null
+        finish()
+      }catch{tx.abort()}finally{doc.destroy()}
+    }
+  }
+  await committed(tx)
+  return saved
 }

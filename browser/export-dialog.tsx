@@ -9,11 +9,11 @@ import { unsavedMessage } from "./workspace"
 import { downloadFile } from "./project-files"
 import { exportFormat, type ExportOptions } from "./exports"
 
-export function ExportDialog({ open, onOpen, project, document, locale }: {
-  open: boolean; onOpen: (open: boolean) => void; project: BrowserProject; document: string; locale: Locale
+export function ExportDialog({ initialFormat, open, onOpen, project, document, locale }: {
+  initialFormat:"png"|"pdf"|"svg"; open: boolean; onOpen: (open: boolean) => void; project: BrowserProject; document: string; locale: Locale
 }) {
   const t = useTranslations()
-  const [options, setOptions] = useState<ExportOptions>({ format: "svg", all: false, theme: "light", editable: false, transparent: false, grid: false, copy: false })
+  const [options, setOptions] = useState<ExportOptions>({ format: initialFormat, all: false, theme: "light", editable: false, transparent: false, grid: false, copy: false })
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState("")
   const { format, all, editable, theme, transparent, grid } = options
@@ -33,12 +33,13 @@ export function ExportDialog({ open, onOpen, project, document, locale }: {
         setStatus("Copied to clipboard.")
       } else {
         downloadFile(output.blob, output.name)
+        if (editable) opt("editable",false)
         setStatus("Download started.")
       }
     } catch (error) { setStatus(error instanceof Error && error.message === unsavedMessage ? unsavedMessage : "The file could not be exported.") }
     finally { setBusy(false) }
   }
-  return <Dialog open={open} onOpenChange={(next) => { if (!busy) { setStatus(""); onOpen(next) } }}>
+  return <Dialog open={open} onOpenChange={(next) => { if (!busy) { setStatus(""); if (!next) setOptions(previous=>({...previous,format:initialFormat,all:false,editable:false})); onOpen(next) } }}>
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
       <DialogTitle>{t("Export formats")}</DialogTitle>
       <label className="grid gap-1">{t("File format")}

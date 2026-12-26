@@ -15,6 +15,9 @@ export type CanvasPreferences = {
   defaultName: string
   showPorts: boolean
   autosave: "immediate" | "10" | "30" | "60" | "manual"
+  rememberPaint?:boolean
+  nodePaint?:Pick<import("./schema").WbNode,"color"|"fillHex"|"strokeHex"|"fillOpacity">
+  edgePaint?:Pick<import("./schema").WbEdge,"color"|"stroke"|"direction"|"startStyle"|"endStyle"|"lineWidth"|"arrowSize"|"strokeHex"|"lineOpacity">
   customKeys: Record<string, string>
 }
 const key = "zihuabu-editor-preferences"

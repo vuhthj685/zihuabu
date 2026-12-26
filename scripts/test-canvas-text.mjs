@@ -13,7 +13,7 @@ export async function testCanvasText(browser, url, errors) {
     const menu = page.getByRole("dialog", { name: "插入内容" })
     const directory = page.getByRole("navigation", { name: "目录" })
     const sidebar = page.locator("aside").filter({ has: directory })
-    const saved = page.getByText("已保存", { exact: true })
+    const saved = page.getByText("已保存到本机", { exact: true })
     const field = (name, scope = page) => scope.getByRole("textbox", { name, exact: true })
     const content = "正面图\n请核对外框尺寸\n背板用银色\n等待确认\n附件见下"
 
@@ -31,7 +31,7 @@ export async function testCanvasText(browser, url, errors) {
       await expect(node).toHaveCount(1)
     }
     async function downloadSvg() {
-      await click("命令面板")
+      await click("快捷操作")
       await page.getByRole("dialog").getByRole("button", { name: /^更多导出格式/ }).click()
       const download = page.waitForEvent("download")
       await click("下载")
@@ -111,6 +111,13 @@ export async function testCanvasText(browser, url, errors) {
     await page.reload()
     await expect(first).toHaveValue("外框宽度\n200 毫米")
 
+    await click("搜索")
+    const search=page.getByRole("dialog")
+    for(const phrase of ["请核对外框尺寸","外框宽度"]){
+      await search.getByRole("searchbox").fill(phrase)
+      await expect(search.getByRole("listitem").filter({hasText:phrase}).first()).toBeVisible()
+    }
+    await page.keyboard.press("Escape")
     await board()
     await insert("多维表格")
     page.once("dialog", dialog => dialog.accept("规格说明"))

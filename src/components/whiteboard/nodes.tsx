@@ -212,7 +212,7 @@ function Corner({ wb, at }: { wb: WbNode; at: Point }) {
 // in a box just drawn with Tab. Each keystroke is saved as it is typed, so
 // others see it. Enter keeps it, Tab and Shift+Tab keep it and draw the next
 // box, Escape puts back the name it had, and clicking away keeps it.
-function NameField({ id, title, className }: { id: string; title: string; className?: string }) {
+export function NameField({ id, title, className }: { id: string; title: string; className?: string }) {
   const translate = useTranslations()
 
   const { rename, finishNaming, caret } = useWhiteboardActions()

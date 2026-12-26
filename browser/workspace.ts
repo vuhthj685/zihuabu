@@ -1,3 +1,6 @@
+import {isLocked} from "@/lib/whiteboard/lock"
+import {readLayers} from "@/lib/whiteboard/layers"
+import {nodesMap} from "@/lib/whiteboard/schema"
 import { Awareness } from "y-protocols/awareness"
 import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlText, XmlElement, type XmlFragment } from "yjs"
@@ -11,7 +14,7 @@ import { translateBrowser } from "./browser-language"
 import { imageDataForCanvas } from "./image-data"
 import { uuidV5 } from "@/lib/whiteboard/description-document"
 
-import { get, renameOwned, saveState, transferBoardItems, updateProject, type BrowserDocument, type BrowserProject } from "./database"
+import { get, restoreDocument, renameOwned, saveState, transferBoardItems, updateProject, type BrowserDocument, type BrowserProject } from "./database"
 
 const nothingSaved = "This browser could not save the changes."
 
@@ -235,8 +238,23 @@ export function workspace(initial: BrowserProject, untitled: string) {
     notify()
   }
   const find = (id: string) => project.documents.find((item) => item.id === id)
+  async function canDetach(row:BrowserDocument){
+    const board=row.parent_document_id, object=row.parent_object_id
+    if(!board||!object)return true
+    const doc=new Doc()
+    try{
+      const state=await get<Uint8Array>("states",board)
+      if(state)applyUpdate(doc,state)
+      const node=nodesMap(doc).get(object)
+      return !isLocked(doc)&&!(node?.get("note") as {locked?:boolean}|undefined)?.locked &&
+        !readLayers(doc).some(layer=>layer.locked && layer.id===node?.get("layer"))
+    } finally {doc.destroy()}
+  }
   async function patch(id: string, changes: Partial<BrowserDocument>) {
-    await change((value) => ({ ...value, documents: value.documents.map((item) => item.id === id ? { ...item, ...changes } : item) }))
+    const row=find(id)
+    if(changes.deleted&&row&&!await canDetach(row))throw Error("The selected item is locked.")
+    const patch=changes.deleted ? {...changes,deletedAt:Date.now()}:changes
+    await change((value) => ({ ...value, documents: value.documents.map((item) => item.id === id ? { ...item, ...patch } : item) }))
   }
 
   async function create(fields: Pick<BrowserDocument, "type" | "title"> & Partial<BrowserDocument>) {
@@ -314,13 +332,13 @@ export function workspace(initial: BrowserProject, untitled: string) {
       notify()
       return copy.roots
     },
-    async renameChild(parentId, nodeId, _previous, title) {
-      const child = project.documents.find((row) => row.kind === "standard" && !row.deleted &&
+    async renameChild(parentId, nodeId, _previous, title, childId) {
+      const child = project.documents.find((row) => row.id === childId && row.kind === "standard" && !row.deleted &&
         row.parent_document_id === parentId && row.parent_object_id === nodeId)
       if (!child || child.title === title) return
       await change((value) => ({
         ...value,
-        documents: value.documents.map((row) => row.id === child.id && row.parent_object_id === nodeId && row.parent_document_id === parentId
+        documents: value.documents.map((row) => row.id === child.id && !row.deleted && row.parent_object_id === nodeId && row.parent_document_id === parentId
           ? { ...row, title: title.trim().slice(0, 200) || blankTitle } : row),
       }))
     },
@@ -332,22 +350,64 @@ export function workspace(initial: BrowserProject, untitled: string) {
       return create({ id, type: "text", kind: "description", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId })
     },
     createChildPage: (context, objectId, title) => create({ type: "text", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId }),
-    createChildWhiteboard: (context, objectId, title) => create({ type: "whiteboard", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId }),
+    async createChildWhiteboard(context, objectId, title) {
+      const parentId = context.whiteboardId
+      const row: BrowserDocument = {
+        id: crypto.randomUUID(), type: "whiteboard", kind: "standard",
+        title: title.trim().slice(0, 200) || blankTitle,
+        folder_id: null, parent_document_id: parentId, parent_object_id: objectId,
+        position: Date.now(), icon: null, deleted: false,
+      }
+      let id = row.id
+      try {
+        await change(value => {
+          const visible = visibleDocuments(value)
+          if (!visible.some(doc => doc.id === parentId)) throw Error(nothingSaved)
+          const existing = visible.filter(doc => doc.kind === "standard" && doc.type === "whiteboard" &&
+            doc.parent_document_id === parentId && doc.parent_object_id === objectId).sort((a,b) => b.position - a.position)[0]
+          if (existing) {
+            id = existing.id
+            return value
+          }
+          return { ...value, documents: [...value.documents, row] }
+        })
+        return { id }
+      } catch { return { error: nothingSaved } }
+    },
+    async trashChildWhiteboard(parentId, objectId, childId) {
+      const row=find(childId)
+      if(row&&!await canDetach(row)) return {error:"The selected item is locked."}
+      let affected: BrowserDocument | undefined
+      try {
+        await change(value => {
+          affected = value.documents.find(doc => doc.id === childId && !doc.deleted &&
+            doc.type === "whiteboard" && doc.kind === "standard" &&
+            doc.parent_document_id === parentId && doc.parent_object_id === objectId)
+          if (!affected) throw Error(nothingSaved)
+          return { ...value, documents: value.documents.map(doc => doc.id === childId ? { ...doc, deleted: true, deletedAt: Date.now() } : doc) }
+        })
+        return { ok: true, documents: affected ? [affected] : [] }
+      } catch { return { error: nothingSaved } }
+    },
     createInside: (home, type) => create({ type, title: blankTitle, parent_document_id: home.documentId }),
-    async trashHeld(whiteboardId, objectIds) {
+    async trashHeld(whiteboardId, objectIds, removed) {
       const affected: BrowserDocument[] = []
       try {
         await change((value) => ({ ...value, documents: value.documents.map((doc) => {
           if (doc.deleted || doc.parent_document_id !== whiteboardId || !objectIds.includes(doc.parent_object_id ?? "")) return doc
           affected.push(doc)
-          return { ...doc, deleted: true }
+          const recovery = removed?.find(o=>o.id===doc.parent_object_id)?.recovery
+          return { ...doc, deleted: true, deletedAt: Date.now(), recovery: recovery?.node.docId === doc.id ? recovery : undefined }
         }) }))
         return { ok: true, documents: affected.map(({ id, title, parent_object_id }) => ({ id, title, parent_object_id })) }
       } catch { return { error: nothingSaved } }
     },
+    async restoreChild(id) {
+      try { await restore(id); return {ok:true} } catch { return {error:nothingSaved} }
+    },
     async restoreHeld(ids) {
       try {
-        await change((value) => ({ ...value, documents: value.documents.map((doc) => ids.includes(doc.id) ? { ...doc, deleted: false } : doc) }))
+        await change((value) => ({ ...value, documents: value.documents.map((doc) => ids.includes(doc.id) ? { ...doc, deleted: false, recovery:undefined,deletedAt:undefined } : doc) }))
         return { ok: true }
       } catch { return { error: nothingSaved } }
     },
@@ -390,5 +450,18 @@ export function workspace(initial: BrowserProject, untitled: string) {
     const saved = await get<BrowserProject>("projects", project.id)
     if (saved) { project = saved; notify() }
   }
-  return { store, subscribe, get: () => project, create, patch, change, reload, setBlankTitle: (title: string) => { blankTitle = title } }
+  async function restore(id:string) {
+    project = await restoreDocument(project.id,id)
+    notify()
+    const parent=find(id)?.parent_document_id
+    if(parent){
+      window.dispatchEvent(new CustomEvent("zihuabu-document-edit",{detail:parent}))
+      if(typeof BroadcastChannel!=="undefined"){
+        const channel=new BroadcastChannel("zihuabu-document:"+parent)
+        channel.postMessage(tabId)
+        channel.close()
+      }
+    }
+  }
+  return { restore, store, subscribe, get: () => project, create, patch, change, reload, setBlankTitle: (title: string) => { blankTitle = title } }
 }

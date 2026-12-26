@@ -73,15 +73,16 @@ export function retainDocument(store: DocumentStore, id: string) {
   return { provider: storeEntries.get(store)!.get(id)!.provider, release: () => release(store, id) }
 }
 
-export function useDocumentSync(documentId: string, readOnly: boolean) {
+export function useDocumentSync(documentId: string | null, readOnly: boolean) {
   const store = useDocumentStore()
   useEffect(() => {
+    if (!documentId) return
     acquire(store, documentId, readOnly)
     return () => release(store, documentId)
   }, [store, documentId, readOnly])
 
   const getProvider = useCallback(
-    () => storeEntries.get(store)?.get(documentId)?.provider ?? null,
+    () => documentId ? storeEntries.get(store)?.get(documentId)?.provider ?? null : null,
     [store, documentId]
   )
   return useSyncExternalStore(subscribeRegistry, getProvider, () => null)

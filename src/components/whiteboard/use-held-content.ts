@@ -42,7 +42,7 @@ export function useHeldContent(context: WhiteboardContext) {
         let changed = false
 
         if (removed.length) {
-          const result = await store.trashHeld(whiteboardId, removed.map((object) => object.id))
+          const result = await store.trashHeld(whiteboardId, removed.map((object) => object.id), removed)
           if ("error" in result) showRefusal(result)
           else if (result.documents.length) {
             for (const document of result.documents) {
@@ -53,6 +53,7 @@ export function useHeldContent(context: WhiteboardContext) {
             const one = result.documents.length === 1
             const titles = result.documents.map(({ title }) => translate("“{0}”", title)).join(locale === "zh-CN" ? "、" : ", ")
             toast(translate(one ? "{0} is in the trash" : "{0} are in the trash", titles), {
+              id:"held-trash", duration:3000,
               description: translate(one ? "It was inside what you deleted. Undo brings it back." : "They were inside what you deleted. Undo brings them back."),
             })
           }
@@ -61,6 +62,7 @@ export function useHeldContent(context: WhiteboardContext) {
         const back = returned.flatMap((object) => trashed.current.get(object.id) ?? [])
         for (const object of returned) trashed.current.delete(object.id)
         if (back.length) {
+          toast.dismiss("held-trash")
           const result = await store.restoreHeld(back)
           if ("error" in result) showRefusal(result)
           else changed = true

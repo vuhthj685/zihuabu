@@ -2,7 +2,7 @@
 
 import { useTranslations } from "@/lib/i18n/client"
 import { X } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 
@@ -36,6 +36,8 @@ function shortcuts(): { heading: string; items: Shortcut[] }[] {
     {
       heading: "Drawing",
       items: [
+        { keys: [["F2"]], does: "Edit name" },
+        { keys: [["F4"]], does: "Repeat last insert" },
         { keys: [["Tab"]], does: "Draw the next box to the right, or a first one" },
         { keys: [[shift, "Tab"]], does: "Draw a box below" },
         { keys: [[enter]], does: "Rename a box, or open what it holds" },
@@ -88,6 +90,18 @@ function Keys({ keys }: { keys: string[][] }) {
 }
 
 export function ShortcutSheet({ onClose }: { onClose: () => void }) {
+  useEffect(()=>{
+    const dismiss=(event:KeyboardEvent)=>{
+      if(event.key!=="Escape" || event.isComposing || event.keyCode===229 || event.defaultPrevented)return
+      if((event.target as HTMLElement).closest("input,textarea,[contenteditable=true],[role=dialog]"))return
+      if(document.querySelector('[role=dialog]:not([hidden]), [data-selection-popup]'))return
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+    }
+    window.addEventListener("keydown",dismiss,true)
+    return ()=>window.removeEventListener("keydown",dismiss,true)
+  },[onClose])
   const translate = useTranslations()
 
   return (

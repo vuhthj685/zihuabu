@@ -1,6 +1,8 @@
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText, type XmlFragment } from "yjs"
 
 import { TEXT_FRAGMENT } from "@/lib/sync/text-fragment"
+import { isLocked } from "@/lib/whiteboard/lock"
+import { blockText } from "@/lib/whiteboard/content"
 import { readLayers } from "@/lib/whiteboard/layers"
 import {replaceNoteText} from "@/lib/whiteboard/note-doc"
 import { canvasOptions, edgesMap, nodesMap, readNode } from "@/lib/whiteboard/schema"
@@ -9,8 +11,8 @@ import { get, listProjects, saveState, updateProject, type BrowserDocument } fro
 import { visibleDocuments } from "./workspace"
 
 export type MatchOptions = { exactCase: boolean; whole: boolean }
-type Field = "tags" | "title" | "description" | "label" | "layer" | "paragraph" | "document"
-export type SearchHit = { project: string; document: string; path: string; field: Field; object: string; value: string }
+type Field = "content" | "tags" | "title" | "description" | "label" | "layer" | "paragraph" | "document"
+export type SearchHit = { project: string; document: string; path: string; field: Field; object: string; value: string; readOnly?: boolean }
 
 function expression(needle: string, { exactCase, whole }: MatchOptions) {
   const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -49,6 +51,7 @@ async function open(id: string) {
 export async function findInProjects(projectId: string | null, needle: string, options: MatchOptions, signal: AbortSignal) {
   if (!needle.trim()) return []
   const hits: SearchHit[] = []
+  const matcher = expression(needle, options)
   const projects = projectId ? [await get<Awaited<ReturnType<typeof listProjects>>[number]>("projects", projectId)].filter((p) => p !== undefined) : await listProjects()
   for (const project of projects) {
     const rows = visibleDocuments(project)
@@ -56,22 +59,31 @@ export async function findInProjects(projectId: string | null, needle: string, o
     for (const row of rows) {
       signal.throwIfAborted()
       const path = `${project.name} / ${pathFor(row, byId)}`
-      const add = (field: Field, object: string, value: unknown) => {
-        if (hits.length < 1600 && typeof value === "string" && value.search(expression(needle, options)) >= 0)
-          hits.push({ project: project.id, document: row.id, field, object, value, path })
-      }
-      add("document", "", row.title)
+      if (hits.length >= 1600) return hits
       const doc = await open(row.id)
+      const locked = isLocked(doc)
+      const fixedLayers = new Set(readLayers(doc).filter(layer=>layer.locked).map(layer=>layer.id))
+      const add = (field: Field, object: string, value: unknown, fixed = false) => {
+        if (hits.length < 1600 && typeof value === "string" && value.search(matcher) >= 0)
+          hits.push({ project: project.id, document: row.id, field, object, value, path, readOnly: locked || fixed || field === "content" || field === "tags" })
+      }
+      add("document", "", row.title, !!row.parent_object_id)
       try {
         if (row.type === "whiteboard") {
           for (const [id, node] of nodesMap(doc)) {
-            add("title", id, node.get("title"))
+            if (hits.length >= 1600) break
+            const card = readNode(id,node)
+            const fixed = !!card.note?.locked || fixedLayers.has(String(card.layer))
+            add("title", id, card.title, fixed)
+            const content = [card.block && blockText(card.block), ...(card.block?.fields ?? []), ...(card.attachments ?? []).map(a=>a.name), card.summary].filter(Boolean).join("\n")
+            const at = content.search(matcher)
+            if(at >= 0) add("content",id,content.slice(Math.max(0, at-32),at+needle.length+50))
             const tags=node.get("tags")
             if(Array.isArray(tags))add("tags",id,tags.join(" "))
-            add("description", id, node.get("description"))
+            add("description", id, node.get("description"), fixed)
           }
-          for (const [id, edge] of edgesMap(doc)) add("label", id, edge.get("label"))
-          for (const layer of readLayers(doc)) add("layer", layer.id, layer.title)
+          for (const [id, edge] of edgesMap(doc)) add("label", id, edge.get("label"),fixedLayers.has(String(edge.get("layer"))))
+          for (const layer of readLayers(doc)) add("layer", layer.id, layer.title,layer.locked)
         } else textNodes(doc.getXmlFragment(TEXT_FRAGMENT)).forEach((node, i) => add("paragraph", String(i), words(node)))
       } finally { doc.destroy() }
       if (hits.length >= 1600) return hits
@@ -96,8 +108,11 @@ async function writeChanges(patches: Patch[], preceding?: Reversal[]) {
     const doc = await open(id)
     let dirty = false
     try {
+      if (isLocked(doc)) continue
+      const lockedLayers = new Set(readLayers(doc).filter(l=>l.locked).map(l=>l.id))
       doc.transact(() => {
         for (const { hit, search, first, replacement } of batch) {
+          if (hit.readOnly || hit.field === "content" || hit.field === "tags" || (hit.field==="layer" && lockedLayers.has(hit.object))) continue
           const previous = preceding?.find((entry) => entry.hit === hit)
           if (preceding && !previous) continue
           const change = (input: unknown) => {
@@ -147,6 +162,7 @@ async function writeChanges(patches: Patch[], preceding?: Reversal[]) {
             }
           } else {
             const object = hit.field === "label" ? edgesMap(doc).get(hit.object) : nodesMap(doc).get(hit.object)
+            if(object && (lockedLayers.has(String(object.get("layer"))) || (object.get("note") as {locked?:boolean}|undefined)?.locked)) continue
             const operation = object && change(object.get(hit.field))
             if (!operation) continue
             if(hit.field==="title"&&object.get("note")){

@@ -1,5 +1,6 @@
 "use client"
 
+import { readPreferences } from "./preferences"
 import { canvasNodeSize } from "./node-layout"
 import { patchNodeAndTopics } from "./topics"
 import {
@@ -56,7 +57,8 @@ const DRAG_WRITE_INTERVAL_MS = 40
 // file is named with it. What they held follows them (the canvas sends it
 // to the trash and back), so deleting a box means the same wherever it is
 // done, and undo brings all of it back.
-export type HeldObject = { id: string; mediaPath: string | null }
+export type RecoveryCard = { node: Record<string, unknown>; edges: [string, Record<string, unknown>][] }
+export type HeldObject = { id: string; mediaPath: string | null; recovery?: RecoveryCard }
 export type ObjectsChange = { removed: HeldObject[]; returned: HeldObject[] }
 
 function objectsOf(yNodes: Y.Map<Y.Map<unknown>>, yEdges: Y.Map<Y.Map<unknown>>) {
@@ -247,12 +249,18 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
   // brought back.
   const followObjects = useCallback(
     (step: () => void) => {
+      const owned = new Map<string,RecoveryCard>()
+      for (const [id,node] of yNodes) if (node.get("docId"))
+        owned.set(id,{ node: node.toJSON(), edges: [] })
+      if (owned.size) for (const [id,edge] of yEdges) {
+        for (const end of ["source","target"]) owned.get(String(edge.get(end)))?.edges.push([id,edge.toJSON()])
+      }
       const before = objectsOf(yNodes, yEdges)
       step()
       const after = objectsOf(yNodes, yEdges)
       const left = (from: Map<string, string | null>, to: Map<string, string | null>) =>
         [...from].filter(([id]) => !to.has(id)).map(([id, mediaPath]) => ({ id, mediaPath }))
-      const change = { removed: left(before, after), returned: left(after, before) }
+      const change = { removed: left(before, after).map(item=>({...item,recovery:owned.get(item.id)})), returned: left(after, before) }
       if (change.removed.length || change.returned.length) objectsListener.current?.(change)
     },
     [yNodes, yEdges]
@@ -355,6 +363,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
             stroke: "solid",
             direction: "forward", startStyle: "open", endStyle: "open",
             color: "default",
+            ...(readPreferences().rememberPaint?readPreferences().edgePaint:undefined),
           })
         )
       })
@@ -381,6 +390,7 @@ export function useWhiteboard(doc: Y.Doc, editable: boolean, onObjects?: (change
             ...(options?.fontSize && { fontSize: options.fontSize }),
             description: "",
             color: "default",
+            ...(kind==="plain" && readPreferences().rememberPaint?readPreferences().nodePaint:undefined),
           })
         )
       )

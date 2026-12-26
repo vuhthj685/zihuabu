@@ -223,7 +223,17 @@ export function InsertMenu({ at, pick, close }: { at: Point; pick: (k: Item) => 
   const term = query.trim().toLowerCase()
   const shownRecent = term ? [] : Array.from(new Set(recent))
   const matched = list.filter((k) => !shownRecent.includes(k) && t(items[k][0]).toLowerCase().includes(term))
-  const first = shownRecent[0] ?? matched[0]
+  const common:Item[]=["plain","text","note","media","board","mind"]
+  const content:Item[]=["task","table","columns","highlight","formula","page"]
+  const data:Item[]=["grid","kanban","gantt","gallery","calendar"]
+  const groups:[string,Item[]][]=[
+    ["Recently used",shownRecent],
+    ["Common items",common.filter(k=>matched.includes(k))],
+    ["Document blocks",content.filter(k=>matched.includes(k))],
+    ["Database views",data.filter(k=>matched.includes(k))],
+    ["More tools",matched.filter(k=>![...common,...content,...data].includes(k))]
+  ]
+  const first = groups.flatMap(([,keys])=>keys)[0]
   function choose(k: Item) {
     try {
       localStorage.setItem(recentKey, [k, ...recent.filter((v) => v !== k)].slice(0, 3).join(","))
@@ -259,17 +269,9 @@ export function InsertMenu({ at, pick, close }: { at: Point; pick: (k: Item) => 
         />
         <div className="overflow-auto">
           {!first && <div className="p-4 text-sm">{t("No results")}</div>}
-          {(
-            [
-              ["Recently used", shownRecent],
-              ["Basic blocks", matched.filter((k) => list.indexOf(k) < list.indexOf("grid"))],
-              ["Database views", matched.filter((k) => list.indexOf(k) >= list.indexOf("grid"))],
-            ] as [string, Item[]][]
-          ).map(
-            ([group, options]) =>
-              options.length > 0 && (
-                <div key={group}>
-                  <div className="px-2 pt-2 pb-1 text-xs text-graphite">{t(group)}</div>
+          {groups.map(([group, options],index)=>{
+            if(!options.length)return null
+            const rows=<>
                   {options.map((k) => {
                     const [label, Icon] = items[k]
                     return (
@@ -284,9 +286,15 @@ export function InsertMenu({ at, pick, close }: { at: Point; pick: (k: Item) => 
                       </button>
                     )
                   })}
-                </div>
-              )
-          )}
+            </>
+            if(term)return <div key={group}>{rows}</div>
+            return index<2 ? <div key={group}>
+              <div className="px-2 pt-2 pb-1 text-xs text-graphite">{t(group)}</div>{rows}
+            </div> : <details key={group} className="border-t border-rule">
+              <summary className="cursor-pointer rounded px-3 py-2 text-sm font-medium hover:bg-paper">{t(group)}</summary>
+              {rows}
+            </details>
+          })}
         </div>
       </div>
     </div>
