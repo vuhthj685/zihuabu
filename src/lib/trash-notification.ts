@@ -6,5 +6,5 @@ let trashTimer: ReturnType<typeof setTimeout> | undefined
 export function notifyTrash(message: string, label: string, undo: () => void) {
   clearTimeout(trashTimer)
   toast(message, { id: "trash", duration: Infinity, action: { label, onClick: undo } })
-  trashTimer = setTimeout(() => toast.dismiss("trash"), 3000)
+  trashTimer = setTimeout(() => toast.dismiss("trash"), 5000)
 }

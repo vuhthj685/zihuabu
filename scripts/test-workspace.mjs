@@ -370,7 +370,12 @@ export async function testWorkspace(browser, url, errors) {
   await expect.poll(async()=>Math.abs((await centerOf(b))[1]-(await centerOf(a))[1])).toBeLessThan(.5)
   console.log("PASS: sticky papers, sizing, formatting, checks, color restore and snap persistence")
   // A rich note should stay editable through view changes, downloads and ZIP restore.
-  await page.mouse.dblclick(1145,575)
+  // Use the actual empty pane: a resized sidebar can put the old point on a note.
+  const empty=await pane.evaluate(el=>{
+    for(const x of [1200,1145,1170,1110,1080]) if(document.elementFromPoint(x,575)===el)return x
+  })
+  assert.ok(empty,"Expected blank canvas beside the existing note")
+  await page.mouse.dblclick(empty,575)
   const insertMenu=page.getByRole("dialog",{name:"插入内容"})
   await expect(button("便签",insertMenu)).toHaveCount(1)
   await expect(button("图片、视频或文件",insertMenu)).toHaveCount(1)
@@ -583,7 +588,7 @@ export async function testWorkspace(browser, url, errors) {
   await other.getByRole("menuitem", { name: "删除子画布，保留卡片" }).click()
   await other.locator("[data-sonner-toast]").hover()
   await expect(other.locator("[data-sonner-toast]")).toContainText("回收站")
-  await expect(other.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 4700 })
+  await expect(other.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6100 })
   await other.close()
   await page.close()
   console.log("PASS: kanban drag, five views, ZIP restore in separate browser profile and trash timeout")

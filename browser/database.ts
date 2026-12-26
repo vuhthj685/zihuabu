@@ -133,7 +133,12 @@ export async function renameOwned(projectId:string, id:string, title:string) {
             if(!result)return
             node.set("richText",result.richText)
             node.set("title",result.title)
-          }else node.set("title",title)
+          }else{
+            // Re-read the body inside this transaction, never from a stale row.
+            const previous = String(node.get("title") ?? "")
+            const newline = previous.search(/[\r\n]/)
+            node.set("title",title + (newline < 0 ? "" : previous.slice(newline)))
+          }
           states.put(encodeStateAsUpdate(doc),board)
         }
       }catch{tx.abort()}finally{doc.destroy()}

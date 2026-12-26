@@ -8,8 +8,25 @@ export const alignments = [
   "Align top",
   "Align vertical centers",
   "Align bottom",
+  "Space horizontally",
+  "Space vertically",
 ] as const
 export function alignBoxes(boxes: Box[], method: (typeof alignments)[number]) {
+  if (method === "Space horizontally" || method === "Space vertically") {
+    const [axis,size] = method === "Space horizontally" ? ["x","width"] as const : ["y","height"] as const
+    const order = boxes.map((box,i)=>({box,i})).sort((a,b)=>a.box[axis]-b.box[axis])
+    const positions = boxes.map(({x,y})=>({x,y}))
+    if (boxes.length < 3) return positions
+    let cursor = order[0].box[axis]
+    const last = order[order.length-1].box
+    const space = last[axis] + last[size] - cursor - boxes.reduce((total,box)=>total+box[size],0)
+    const gap = space < 0 ? 20 : space/(boxes.length-1)
+    for (const {i,box} of order) {
+      positions[i][axis]=cursor
+      cursor+=box[size]+gap
+    }
+    return positions
+  }
   const index = alignments.indexOf(method)
   const [axis, side] = index < 3 ? (["x", "width"] as const) : (["y", "height"] as const)
   const start = Math.min(...boxes.map((b) => b[axis]))

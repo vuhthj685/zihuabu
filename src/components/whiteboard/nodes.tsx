@@ -373,13 +373,13 @@ export function PlainNode({ id, data, selected, width, height }: NodeProps<FlowN
           top: area.y,
           width: area.width,
           height: area.height,
-          ...(naming===id?{fontSize:wb.fontSize,fontWeight:wb.textStyle==="bold"?700:undefined,fontStyle:wb.textStyle==="italic"?"italic":undefined}:{}),
+          ...(naming===id?{fontFamily:wb.fontFamily,fontSize:wb.fontSize,fontWeight:wb.textStyle==="bold"?700:undefined,fontStyle:wb.textStyle==="italic"?"italic":undefined}:{}),
         }}
       >
         {!isPin && (naming === id ? (
           <NameField id={id} title={wb.title} className={wb.textAlign==="left"?"text-left":wb.textAlign==="right"?"text-right":""} />
         ) : (
-          <span data-name="" className={cn("pointer-events-auto max-w-full", multilineTextClass)} style={{ fontSize: wb.fontSize, textAlign: wb.textAlign,
+          <span data-name="" className={cn("pointer-events-auto max-w-full", multilineTextClass)} style={{ fontFamily:wb.fontFamily,fontSize: wb.fontSize, textAlign: wb.textAlign,
             fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}>
             {wb.title || translate("Untitled")}
           </span>
@@ -430,10 +430,10 @@ export function TextNode({ id, data, selected, width }: NodeProps<FlowNode>) {
       />
       <h3
         data-name="" className="font-heading text-lg leading-tight font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]"
-        style={{ color: wb.strokeHex ?? (wb.color === "default" ? undefined : color.text), fontSize: wb.fontSize, textAlign: wb.textAlign,
+        style={{ color: wb.strokeHex ?? (wb.color === "default" ? undefined : color.text), fontFamily:wb.fontFamily,fontSize: wb.fontSize, textAlign: wb.textAlign,
           fontWeight: wb.textStyle === "bold" ? 700 : undefined, fontStyle: wb.textStyle === "italic" ? "italic" : undefined }}
       >
-        {naming === id ? <NameField id={id} title={wb.title} className="text-left" /> : wb.title || translate("Untitled")}
+        {naming === id ? <NameField id={id} title={wb.title} className={wb.textAlign==="center"?"text-center":wb.textAlign==="right"?"text-right":"text-left"} /> : wb.title || translate("Untitled")}
       </h3>
       {wb.description ? (
         <p className="text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-graphite">

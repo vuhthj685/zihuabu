@@ -72,3 +72,11 @@ it("scales Chinese text to fit and respects fixed font size", () => {
   expect(noteLayout({ ...sticky, title: "报价与交期".repeat(12) }, 238, 192).size).toBeLessThan(small.size)
   expect(noteLayout({ ...sticky, fontSize: 18 }, 476, 384).size).toBe(18)
 })
+
+it("evens out gaps in visual order without swapping cards or changing the other coordinate", () => {
+  const c = { x: 147, y: 45, width: 50, height: 45 }
+  expect(alignBoxes([b,c,a], "Space horizontally")).toEqual([{x:247,y:105},{x:147,y:45},{x:37,y:12}])
+  expect(alignBoxes([a,b,{...c,x:115}], "Space horizontally")[2]).toEqual({x:147,y:45})
+  const crowded=alignBoxes([a,{...a,y:13},{...a,y:14}], "Space vertically")
+  expect(crowded[1].y).toBeGreaterThanOrEqual(crowded[0].y+40)
+})

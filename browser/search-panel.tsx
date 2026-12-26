@@ -113,7 +113,7 @@ export function SearchPanel({ open, onOpen, projectId, go, reload }: {
         {!searching && shown.map((hit) => <li key={`${hit.document}:${hit.object}:${hit.field}`} className="flex items-center gap-1 rounded-md border border-rule px-1">
           <button type="button" className="min-w-0 flex-1 rounded px-2 py-1.5 text-left hover:bg-accent"
             onClick={() => { go(hit); onOpen(false) }}>
-            <span className="block truncate text-xs text-graphite">{hit.path}</span>
+            <span className="block break-words text-xs text-graphite" title={hit.path}>{hit.path}</span>
             <span className="block truncate font-medium" title={hit.value}>{hit.value}</span>
           </button>
           {replace && !all && !hit.readOnly ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void apply([hit], true)}>{t("Replace")}</Button>

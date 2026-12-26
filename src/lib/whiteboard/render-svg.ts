@@ -193,21 +193,22 @@ const BODY = { fontSize: 13, lineHeight: 21.125 }
 const TEXT_PADDING = 8
 const TEXT_GAP = 4
 
-type TextLayout = { heading: string[]; body: string[] }
+type TextLayout = { heading: string[]; body: string[]; fontSize:number; lineHeight:number }
 
 function layoutTextNode(node: WbNode, width: number): TextLayout {
-  const inner = Math.max(width - TEXT_PADDING * 2, HEADING.fontSize)
-  const heading = clampLines(wrap(node.title || "Untitled", inner, HEADING.fontSize), MAX_TEXT_LINES, inner, HEADING.fontSize)
+  const fontSize = node.fontSize ?? HEADING.fontSize
+  const inner = Math.max(width - TEXT_PADDING * 2, fontSize)
+  const heading = clampLines(wrap(node.title || "Untitled", inner, fontSize), MAX_TEXT_LINES, inner, fontSize)
   const body = node.description
     ? clampLines(wrap(node.description, inner, BODY.fontSize), MAX_TEXT_LINES, inner, BODY.fontSize)
     : []
-  return { heading, body }
+  return { heading, body, fontSize, lineHeight:fontSize*1.25 }
 }
 
-function textNodeHeight({ heading, body }: TextLayout) {
+function textNodeHeight({ heading, body, lineHeight }: TextLayout) {
   return (
     TEXT_PADDING * 2 +
-    heading.length * HEADING.lineHeight +
+    heading.length * lineHeight +
     (body.length ? TEXT_GAP + body.length * BODY.lineHeight : 0)
   )
 }
@@ -408,7 +409,8 @@ function plainNode(placed: Placed, palette: Palette) {
   const top = area.y + (area.height - lines.length * drawLineHeight - pathRoom) / 2
   const textX = node.textAlign === "left" ? area.x : node.textAlign === "right" ? area.x + area.width : middle
   const anchor = node.textAlign === "left" ? "start" : node.textAlign === "right" ? "end" : "middle"
-  const style = node.textStyle === "italic" ? ' font-style="italic"' : ""
+  const style = (node.textStyle === "italic" ? ' font-style="italic"' : "") +
+    (node.fontFamily ? ' font-family="'+escapeXml(node.fontFamily)+'"' : "")
   const weight = node.textStyle === "bold" ? 700 : 500
 
   // The signature: a node that holds a whiteboard is a stack of sheets, each
@@ -454,14 +456,14 @@ function textNode(placed: Placed, palette: Palette) {
   const top = box.y + TEXT_PADDING
   return (
     textLines(text.heading, {
-      x,
+      x: node.textAlign==="center" ? box.x+box.width/2 : node.textAlign==="right" ? box.x+box.width-TEXT_PADDING : x,
       top,
-      ...HEADING,
-      attributes: `font-weight="600" fill="${node.strokeHex ?? wordColor(node.color, palette.ink, palette)}"`,
+      fontSize:text.fontSize, lineHeight:text.lineHeight,
+      attributes: `text-anchor="${node.textAlign==="center"?"middle":node.textAlign==="right"?"end":"start"}" ${node.fontFamily?'font-family="'+escapeXml(node.fontFamily)+'" ':""}font-style="${node.textStyle==="italic"?"italic":"normal"}" font-weight="${node.textStyle==="bold"?700:600}" fill="${node.strokeHex ?? wordColor(node.color, palette.ink, palette)}"`,
     }) +
     textLines(text.body, {
       x,
-      top: top + text.heading.length * HEADING.lineHeight + TEXT_GAP,
+      top: top + text.heading.length * text.lineHeight + TEXT_GAP,
       ...BODY,
       attributes: `fill="${palette.graphite}"`,
     }) +

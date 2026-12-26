@@ -222,6 +222,11 @@ export function visibleDocuments(project: BrowserProject) {
   })
 }
 
+// Only the heading of an owning card belongs in document metadata.
+export function heading(title:string){
+  return title.split(/\r?\n/,1)[0].trim().slice(0,200)
+}
+
 export const codeOf = (id: string) => id.replaceAll("-", "").slice(0, 16)
 
 export function workspace(initial: BrowserProject, untitled: string) {
@@ -335,11 +340,11 @@ export function workspace(initial: BrowserProject, untitled: string) {
     async renameChild(parentId, nodeId, _previous, title, childId) {
       const child = project.documents.find((row) => row.id === childId && row.kind === "standard" && !row.deleted &&
         row.parent_document_id === parentId && row.parent_object_id === nodeId)
-      if (!child || child.title === title) return
+      if (!child || child.title === (heading(title)||blankTitle)) return
       await change((value) => ({
         ...value,
         documents: value.documents.map((row) => row.id === child.id && !row.deleted && row.parent_object_id === nodeId && row.parent_document_id === parentId
-          ? { ...row, title: title.trim().slice(0, 200) || blankTitle } : row),
+          ? { ...row, title: heading(title) || blankTitle } : row),
       }))
     },
     async createDescription(context, objectId, title) {
@@ -349,12 +354,12 @@ export function workspace(initial: BrowserProject, untitled: string) {
       if (existing) id = crypto.randomUUID()
       return create({ id, type: "text", kind: "description", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId })
     },
-    createChildPage: (context, objectId, title) => create({ type: "text", title: title.trim().slice(0, 200) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId }),
+    createChildPage: (context, objectId, title) => create({ type: "text", title: heading(title) || blankTitle, parent_document_id: context.whiteboardId, parent_object_id: objectId }),
     async createChildWhiteboard(context, objectId, title) {
       const parentId = context.whiteboardId
       const row: BrowserDocument = {
         id: crypto.randomUUID(), type: "whiteboard", kind: "standard",
-        title: title.trim().slice(0, 200) || blankTitle,
+        title: heading(title) || blankTitle,
         folder_id: null, parent_document_id: parentId, parent_object_id: objectId,
         position: Date.now(), icon: null, deleted: false,
       }
@@ -423,7 +428,7 @@ export function workspace(initial: BrowserProject, untitled: string) {
     async rename(_, id, title) {
       try {
         const row = find(id)
-        const next = title.trim().slice(0, 200) || blankTitle
+        const next = heading(title) || blankTitle
         project = await renameOwned(project.id,id,next)
         notify()
         if (row?.parent_document_id) {

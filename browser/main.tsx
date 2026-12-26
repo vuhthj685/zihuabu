@@ -31,7 +31,8 @@ import { notifyTrash } from "@/lib/trash-notification"
 import { chosenLocale, localeKey } from "./browser-language"
 import { downloadProject, projectZip, restoreProject } from "./project-files"
 import { backupFile, saveProjectFile } from "./exports"
-import { CanvasOutline } from "./canvas-outline"
+import { OutlineOptions, branchClass, RowToggle, useDirectoryWidth, useOutlineDrag } from "./outline-controls"
+import { CanvasOutline, type CardRow } from "./canvas-outline"
 import { ExportDialog } from "./export-dialog"
 import { CommandDialog, SettingsDialog, type Command } from "./controls-dialog"
 import { ImportDiagramDialog } from "./import-dialog"
@@ -39,7 +40,7 @@ import { buildPresentation, Presentation } from "./presentation"
 import { SearchPanel } from "./search-panel"
 import { newSample, type SampleKind } from "./sample"
 import Link, { useRoute, useRouter } from "./routing"
-import { codeOf, forgetDeletedDrafts, unsavedMessage, visibleDocuments, workspace } from "./workspace"
+import { heading, codeOf, forgetDeletedDrafts, unsavedMessage, visibleDocuments, workspace } from "./workspace"
 
 const user = { id: "visitor", name: "", color: userColor("visitor") }
 function Application() {
@@ -51,7 +52,7 @@ function Application() {
   }, [locale])
   return <LanguageProvider locale={locale}><ThemeProvider attribute="class" enableSystem><TooltipProvider>
     <Screen switchLanguage={() => setLocale(locale === "en" ? "zh-CN" : "en")} />
-    <Toaster position="bottom-center" closeButton duration={1500} />
+    <Toaster position="bottom-center" closeButton duration={3000} />
   </TooltipProvider></ThemeProvider></LanguageProvider>
 }
 
@@ -336,7 +337,9 @@ function ProjectScreen({ initial, route }: { initial: BrowserProject; route: str
   const [session] = useState(() => workspace(initial, t("Untitled")))
   useEffect(() => session.setBlankTitle(t("Untitled")), [session, t])
   const project = useSyncExternalStore(session.subscribe, session.get)
-  const docs = useMemo(() => visibleDocuments(project), [project])
+  const docs = useMemo(() => visibleDocuments(project).map(row=>
+    row.parent_object_id && row.kind==="standard" && /[\r\n]/.test(row.title)
+      ? {...row,title:heading(row.title)||t("Untitled")} : row), [project,t])
   const path = useMemo(() => ({ slug: "workspace", project: project.id, orgId, projectId: project.id }), [project.id])
   const entries = useMemo(() => docs.map(({ id, title }): [string, string, string] => [id, codeOf(id), title]), [docs])
   return <DocumentStoreProvider value={session.store}><ProjectAddresses project={path} documents={entries}>
@@ -407,6 +410,23 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
   const clickTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined)
   useEffect(()=>()=>clearTimeout(clickTimer.current),[])
   const [nav, setNav] = useState(false)
+  const directory=useRef<HTMLElement>(null)
+  const [filter,setFilter]=useState(0)
+  const {width,handle}=useDirectoryWidth()
+  useEffect(()=>{
+    if(!nav)return
+    const close=(e:KeyboardEvent)=>{
+      if(e.key==="Escape" && !document.querySelector('[role="menu"]:not([data-ending-style]), [role="dialog"]:not([data-ending-style]), aside input:focus')){
+        setNav(false)
+        e.stopPropagation()
+      }
+    }
+    const wide=matchMedia("(min-width: 640px)")
+    const resized=()=>{if(wide.matches)setNav(false)}
+    wide.addEventListener("change",resized)
+    window.addEventListener("keydown",close,true)
+    return ()=>{window.removeEventListener("keydown",close,true);wide.removeEventListener("change",resized)}
+  },[nav])
   const [folder, setFolder] = useState<string | null>(null)
   const [trash, setTrash] = useState(false)
   const [move, setMove] = useState<{ id: string; kind: "folder" | "document"; title: string; home: string | null } | null>(null)
@@ -593,13 +613,68 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     const key=result.roots.get(row.id)
     if(key)router.push("/workspace/"+project.id+"/d/"+key)
   }
-  const activeTrail=JSON.stringify([...trail.map(item=>item.id),doc?.id])
+  function ancestors(id?:string){
+    const result=new Set<string>()
+    while(id && !result.has(id)){
+      result.add(id)
+      const row=docs.find(d=>d.id===id)
+      id=row?.parent_document_id??row?.folder_id??project.folders.find(f=>f.id===id)?.parent_folder_id??undefined
+    }
+    return result
+  }
+  const manualFold=useRef(0)
+  const activeTrail=JSON.stringify([...ancestors(doc?.id)])
+  const drag=useOutlineDrag(project,session.store,reason=>setStatus(hasTranslation(reason)?reason:"Cannot move these objects between canvases."),id=>{
+    const path=ancestors(id)
+    setFolded(old=>old.filter(key=>!path.has(key)))
+  })
   useEffect(()=>{
-    const parents=new Set(JSON.parse(activeTrail))
-    const expand=requestAnimationFrame(()=>setFolded(old=>old.some(id=>parents.has(id))?old.filter(id=>!parents.has(id)):old))
-    const timer=setTimeout(()=>document.querySelector("nav a[aria-current=page]")?.scrollIntoView({block:"nearest"}),50)
-    return ()=>{cancelAnimationFrame(expand);clearTimeout(timer)}
-  },[activeTrail])
+    const path=ancestors(selected?.id?selected.board:activeId)
+    const container=directory.current
+    if(!container)return
+    const selector=selected?.id?'[aria-current="location"],[data-focused=true]':'a[aria-current="page"]'
+    const revision=manualFold.current
+    let frame=0
+    const reveal=()=>{
+      if(revision!==manualFold.current)return true
+      const target=container.querySelector<HTMLElement>(selector)
+      if(!target)return false
+      // Opening a parent must not open the selected card's own child canvas.
+      const self=selected?.id?target.closest("li"):null
+      for(let el=target.parentElement;el && el!==container;el=el.parentElement){
+        if(el!==self && el.dataset.branch)path.add(el.dataset.branch)
+      }
+      setFolded(old=>old.some(id=>path.has(id))?old.filter(id=>!path.has(id)):old)
+      frame=requestAnimationFrame(()=>{
+        if(revision===manualFold.current)target.scrollIntoView({block:"nearest",inline:"nearest"})
+      })
+      return true
+    }
+    // An inactive canvas can finish reading later. Stop at the first match
+    // so that a user's next collapse action cannot be undone by a late timer.
+    const observer=new MutationObserver(()=>{if(reveal())observer.disconnect()})
+    if(!reveal())observer.observe(container,{subtree:true,childList:true,attributes:true,attributeFilter:["data-focused","aria-current"]})
+    const timer=setTimeout(()=>observer.disconnect(),2000)
+    return ()=>{observer.disconnect();cancelAnimationFrame(frame);clearTimeout(timer)}
+  },[activeTrail,activeId,selected?.board,selected?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  function expandLevel(level:number){
+    manualFold.current++
+    const rows=Array.from(directory.current?.querySelectorAll<HTMLElement>("li[data-branch]")??[])
+    if(level===0){setFolded([]);return}
+    if(level===4){
+      const current=directory.current?.querySelector('[aria-current="location"],[data-focused=true]')?.closest("li[data-branch]") ??
+        directory.current?.querySelector('a[aria-current="page"]')?.closest("li[data-branch]")
+      if(!current)return
+      const show=new Set(rows.filter(row=>row.contains(current)||current.contains(row)).map(row=>row.dataset.branch))
+      setFolded(old=>old.filter(id=>!show.has(id)))
+      return
+    }
+    setFolded(rows.filter(row=>{
+      let depth=1
+      for(let el=row.parentElement;el && el!==directory.current;el=el.parentElement)if(el.tagName==="LI")depth++
+      return depth>=level
+    }).map(row=>row.dataset.branch!))
+  }
   function editTitle(id:string,name:string,isFolder=false) {
     let cancelled=false
     return <input autoFocus aria-label={t("Edit name")} defaultValue={name} maxLength={isFolder?120:200}
@@ -621,9 +696,13 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
         }))
       }}/>
   }
+  function toggleBranch(key:string) {
+    manualFold.current++
+    setFolded(old=>old.includes(key)?old.filter(x=>x!==key):[...old,key])
+  }
   function toggleRow(id:string) {
-    return <button className="shrink-0 p-0.5" aria-label={t(folded.includes(id)?"Expand directory":"Collapse directory")} aria-expanded={!folded.includes(id)}
-      onClick={()=>setFolded(old=>old.includes(id)?old.filter(key=>key!==id):[...old,id])}><ChevronRight className={"size-3 "+(folded.includes(id)?"":"rotate-90")}/></button>
+    const open=!folded.includes(id)
+    return <RowToggle id={id} open={open} toggle={toggleBranch} label={t(open?"Collapse directory":"Expand directory")}/>
   }
   function dropRow(e:React.DragEvent, folder:string|null,before?:BrowserDocument) {
     e.preventDefault()
@@ -639,6 +718,8 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
       if(key===id)return
       key=docs.find(row=>row.id===key)?.parent_document_id??null
     }
+    if((parent!==source.parent_document_id||folder!==source.folder_id) &&
+      !window.confirm(t("Move “{0}” into “{1}”?",source.title,docs.find(row=>row.id===parent)?.title??project.folders.find(f=>f.id===folder)?.name??project.name)))return
     perform(session.change(value=>{
       const order=value.documents.filter(row=>row.id!==id && row.folder_id===folder && row.parent_document_id===parent).sort((a,b)=>a.position-b.position).map(row=>row.id)
       order.splice(before?order.indexOf(before.id):order.length,0,id)
@@ -657,9 +738,9 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     const folders = parentId ? [] : project.folders.filter((entry) => !entry.deleted && entry.parent_folder_id === folderId)
     const documents = docs.filter((item) => item.kind === "standard" && item.folder_id === folderId && item.parent_document_id === parentId).sort((a,b)=>a.position-b.position)
     if (!folders.length && !documents.length) return null
-    return <ul className="ml-2 border-l border-rule pl-1">
-      {folders.map((entry) => <li key={entry.id} onDragOver={e=>e.preventDefault()} onDrop={e=>dropRow(e,entry.id)}>
-        <div className="flex items-center">{(project.folders.some(f=>!f.deleted && f.parent_folder_id===entry.id)||docs.some(d=>d.folder_id===entry.id))?toggleRow(entry.id):<span className="w-4 shrink-0"/>}
+    return <ul className={folderId||parentId?branchClass:"outline-root"}>
+      {folders.map((entry) => <li key={entry.id} data-branch={entry.id} onDragOver={e=>e.preventDefault()} onDrop={e=>dropRow(e,entry.id)}>
+        <div className="flex items-center">{(project.folders.some(f=>!f.deleted && f.parent_folder_id===entry.id)||docs.some(d=>d.folder_id===entry.id))?toggleRow(entry.id):<span className="outline-toggle"/>}
           {editing===entry.id?editTitle(entry.id,entry.name,true):
           <button type="button" onDoubleClick={()=>setEditing(entry.id)} onClick={() => setFolder(folder === entry.id ? null : entry.id)} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-2 py-1.5 text-left text-sm ${folder === entry.id ? "bg-paper font-medium" : "hover:bg-paper"}`}><Folder className="size-4 shrink-0" /><span className="truncate">{entry.name}</span></button>}
           <DropdownMenu>
@@ -679,15 +760,21 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-        {!folded.includes(entry.id)&&tree(entry.id, null)}
+        <div hidden={folded.includes(entry.id)}>{tree(entry.id,null)}</div>
       </li>)}
       {documents.map(item => documentRow(item))}
     </ul>
   }
 
   function visitCard(board: string, node: string) {
+    clearTimeout(clickTimer.current)
     setNav(false)
     if (doc?.id === board) {
+      if(params.has("focus")){
+        const next=new URLSearchParams(query)
+        next.delete("focus")
+        router.replace(pathname+(next.size?"?"+next:""))
+      }
       window.dispatchEvent(new CustomEvent("zihuabu-outline-focus", { detail: node }))
       return
     }
@@ -695,28 +782,40 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
     router.push(base + (base.includes("?") ? "&" : "?") + new URLSearchParams({ focus: node }))
   }
 
-  function documentRow(item: BrowserDocument, extra?: ReactNode) {
-    return <li key={item.id}>
-        <div className="group/entry flex min-w-0 items-center" onContextMenu={event=>{if(!editing){event.preventDefault();setOptions(item.id)}}} onDragOver={e=>e.preventDefault()} onDrop={e=>dropRow(e,item.folder_id,item)}>
-        {(counts[item.id] || folded.includes(item.id) || docs.some(row=>row.parent_document_id===item.id&&row.kind==="standard"))?toggleRow(item.id):<span className="w-4 shrink-0"/>}
-        {editing===item.id?editTitle(item.id,item.title):<Link href={addresses.href(item.id)} draggable
-          onDragStart={event=>event.dataTransfer.setData("application/x-zihuabu",item.id)}
-          onDoubleClick={event=>{event.preventDefault();clearTimeout(clickTimer.current);setEditing(item.id)}}
-          onKeyDown={event=>{if(event.key==="F2")setEditing(item.id)}}
-          onClick={event=>{
-            if(event.metaKey||event.ctrlKey||event.shiftKey)return
-            event.preventDefault()
-            clearTimeout(clickTimer.current)
-            const visit=()=>{setNav(false);setFolder(item.folder_id);router.push(addresses.href(item.id))}
-            if(!event.detail||(event.nativeEvent as PointerEvent).pointerType==="touch") visit()
-            else if(event.detail===1)clickTimer.current=setTimeout(visit,240)
-          }} data-focused={selected?.id && selected.board===item.parent_document_id && selected.id===item.parent_object_id || undefined} aria-current={doc?.id === item.id ? "page" : undefined} className="flex min-w-0 items-center gap-1.5 rounded px-2 py-1.5 text-sm hover:bg-paper data-[focused=true]:bg-cobalt/10 aria-[current=page]:bg-paper aria-[current=page]:font-medium">
-          {item.type === "whiteboard" ? <Workflow className="size-4 shrink-0" /> : <FileText className="size-4 shrink-0" />}<span className="truncate">{item.title}</span>
-          {!!counts[item.id] && <span aria-hidden="true" title={t("Visible cards")} className="ml-auto text-xs font-normal tabular-nums text-graphite">{counts[item.id]}</span>}
-        </Link>}
+  function documentRow(item: BrowserDocument, extra?: ReactNode, card?:CardRow) {
+    const hasChildren=!!(extra||counts[item.id]||docs.some(row=>row.parent_document_id===item.id&&row.kind==="standard"))
+    const target=card?.drag??drag.target({board:item.id})
+    const locate=()=>card && item.parent_document_id?visitCard(item.parent_document_id,card.node.id):open()
+    const open=()=>{clearTimeout(clickTimer.current);setNav(false);setFolder(item.folder_id);router.push(addresses.href(item.id))}
+    const active=selected?.id && selected.board===item.parent_document_id && selected.id===item.parent_object_id
+    const Icon=item.type==="whiteboard"?Workflow:FileText
+    return <li key={item.id} data-branch={hasChildren?item.id:undefined} data-kind={card?(item.type==="whiteboard"?"child":"page"):"document"}
+        data-note={!!card?.node.note||undefined} data-file={!!(card?.node.attachments?.length||card?.node.mediaPath)||undefined}>
+        <div className="outline-row" onContextMenu={event=>{if(!editing){event.preventDefault();setOptions(item.id)}}}
+          onDragOver={e=>{if(e.dataTransfer.types.includes("application/x-outline-card"))target.onDragOver(e);else e.preventDefault()}}
+          onDragLeave={target.onDragLeave}
+          onDrop={e=>{if(e.dataTransfer.types.includes("application/x-outline-card"))target.onDrop(e);else dropRow(e,item.folder_id,item)}}>
+        {hasChildren?toggleRow(item.id):<span className="outline-toggle"/>}
+        {editing===item.id?editTitle(item.id,item.title):<>
+          {card && <button className="outline-enter" aria-label={t("Open {0}",item.title)} title={t("Open {0}",item.title)} onClick={open}><Icon size={15}/></button>}
+          <Link href={addresses.href(item.id)} draggable title={item.title}
+            onDragStart={event=>card?card.start(event):event.dataTransfer.setData("application/x-zihuabu",item.id)} onDragEnd={card?.end}
+            onDoubleClick={event=>{event.preventDefault();clearTimeout(clickTimer.current);setEditing(item.id)}}
+            onKeyDown={event=>{if(event.key==="F2"){event.preventDefault();clearTimeout(clickTimer.current);setEditing(item.id)}}}
+            onClick={event=>{
+              if(event.metaKey||event.ctrlKey||event.shiftKey)return
+              event.preventDefault()
+              clearTimeout(clickTimer.current)
+              if(!event.detail||(event.nativeEvent as PointerEvent).pointerType==="touch") locate()
+              else if(event.detail===1)clickTimer.current=setTimeout(locate,240)
+            }} data-focused={active||undefined} aria-current={doc?.id === item.id ? "page" : undefined} className={card?"outline-name outline-child":"outline-name"}>
+            {!card&&<Icon size={15}/>}<span className="truncate">{item.title}</span>
+            {!!counts[item.id] && <span aria-hidden="true" title={t("Visible cards")} className="outline-count">{t("{0} items",counts[item.id])}</span>}
+          </Link></>}
         {!editing&&<DropdownMenu open={options===item.id} onOpenChange={open=>setOptions(open?item.id:"")}>
-          <DropdownMenuTrigger render={<Button variant="ghost" className="size-6 opacity-60 sm:opacity-0 group-hover/entry:opacity-100 focus:opacity-100" aria-label={t("Options for {0}",item.title)}><MoreHorizontal/></Button>}/>
+          <DropdownMenuTrigger render={<Button variant="ghost" className="outline-action outline-more" aria-label={t("Options for {0}",item.title)}><MoreHorizontal/></Button>}/>
           <DropdownMenuContent className="w-48">
+            {card&&<DropdownMenuItem onClick={open}>{t(item.type==="whiteboard"?"Open child canvas":"Open page")}</DropdownMenuItem>}
             <DropdownMenuItem onClick={()=>setEditing(item.id)}>{t("Edit name")}</DropdownMenuItem>
             <DropdownMenuItem onClick={()=>setPins(remember("pins",pins.includes(item.id)?pins.filter(id=>id!==item.id):[item.id,...pins]))}>{t(pins.includes(item.id)?"Unpin from directory":"Pin to directory")}</DropdownMenuItem>
             <DropdownMenuItem onClick={()=>perform(copyRow(item))}>{t("Duplicate document")}</DropdownMenuItem>
@@ -727,13 +826,14 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
           </DropdownMenuContent>
         </DropdownMenu>}
         </div>
+        <div hidden={hasChildren&&folded.includes(item.id)}>
         {extra}
-        {!folded.includes(item.id) && (item.type === "whiteboard"
-          ? <CanvasOutline report={report} board={item.id} active={doc?.id === item.id}
+        {item.type === "whiteboard"
+          ? <CanvasOutline key={item.id} drag={drag} toggle={toggleRow} folded={folded} report={report} board={item.id} active={doc?.id === item.id}
               held={docs.filter(row => row.kind === "standard" && row.parent_document_id === item.id).sort((a,b) => a.position - b.position)}
               store={session.store} focus={item.id===selected?.board ? selected.id??undefined : undefined}
               visit={visitCard} renderDocument={documentRow} />
-          : tree(null,item.id))}
+          : tree(null,item.id)}</div>
       </li>
   }
 
@@ -809,7 +909,9 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
       <Button variant="ghost" size="sm" onClick={() => setStatus("")}>{t("Close")}</Button>
     </div>}
     <div className="relative flex min-h-0 flex-1">
-      <aside className={`${nav ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-64 min-h-0 flex-col border-r border-rule bg-sheet sm:static ${hideNav||focusMode?"sm:hidden":"sm:flex"} sm:w-56`}>
+      {nav&&<button className="absolute inset-0 z-20 bg-black/10 sm:hidden" aria-label={t("Close directory")} onClick={()=>setNav(false)}/>}
+      <aside style={{"--directory-width":width+"px"} as React.CSSProperties} className={`project-directory ${nav ? "flex" : "hidden"} absolute inset-y-0 left-0 z-30 w-64 min-h-0 flex-col border-r border-rule bg-sheet sm:relative ${hideNav||focusMode?"sm:hidden":"sm:flex"} sm:w-[var(--directory-width)]`}>
+        {handle}
         <div className="flex items-center gap-1.5 border-b border-rule px-3 py-2">
           <DropdownMenu>
             <DropdownMenuTrigger render={
@@ -828,14 +930,17 @@ function OpenDocument({ project, route, docs, session }: { project: BrowserProje
           </DropdownMenu>
           <Button size="icon-sm" variant="ghost" title={t("New folder")} aria-label={t("New folder")} onClick={() => perform(newFolder())}><FolderPlus /></Button>
         </div>
-        <nav className="flex-1 overflow-auto p-2" aria-label={t("Documents")}>
-          <div className="mb-1 flex items-center justify-between px-2 text-xs text-graphite">{t("Project outline")}
-            <button type="button" aria-label={t("Find in project")} title={t("Find in project")} className="ml-auto rounded p-1.5 hover:bg-paper" onClick={()=>setSearch(true)}><Search className="size-3.5"/></button>
-            <button type="button" className="rounded p-1.5 hover:bg-paper" aria-label={t("Collapse all")} title={t("Collapse all")} onClick={()=>setFolded([...project.folders.map(f=>f.id),...docs.filter(d=>counts[d.id]||docs.some(child=>child.parent_document_id===d.id)).map(d=>d.id)])}><ChevronDown className="size-3.5 rotate-180"/></button>
+        <nav ref={directory} data-filter={filter} className="flex-1 overflow-auto p-2" aria-label={t("Documents")}>
+          <div className="sticky top-0 left-0 z-10 mb-1 flex items-center justify-between bg-sheet px-1 text-xs text-graphite"><span className="truncate" title={t("Project outline")}>{t("Project outline")}</span>
+            <OutlineOptions filter={filter} choose={value=>{setFilter(value);if(value)setFolded([])}} expand={expandLevel}/>
+            <button type="button" aria-label={t("Find in project")} title={t("Find in project")} className="rounded p-1.5 hover:bg-paper" onClick={()=>setSearch(true)}><Search className="size-3.5"/></button>
+            <button type="button" className="rounded p-1.5 hover:bg-paper" aria-label={t("Collapse all")} title={t("Collapse all")} onClick={()=>expandLevel(1)}><ChevronDown className="size-3.5 rotate-180"/></button>
           </div>
+          {filter>0&&<button className="mb-1 w-full rounded bg-cobalt/10 px-2 py-1 text-left text-xs text-cobalt" onClick={()=>setFilter(0)}>{t(["","Child canvases","Cards only","Sticky notes","Attachments"][filter])} ×</button>}
           {shortcuts(pins,"Pinned")}
           {shortcuts(recent.filter(id=>id!==doc?.id),"Recently visited")}
           {tree(null, null)}
+          {filter>0&&<p className="outline-empty p-2 text-xs text-graphite">{t("No matching items in the outline.")}</p>}
           <Button size="sm" variant="ghost" aria-expanded={trash} className="mt-2" onClick={() => setTrash(!trash)}><Trash2 />{t("Trash")}</Button>
           {trash && !project.folders.some(item => item.deleted) && !project.documents.some(item => item.deleted) &&
             <p className="px-3 py-2 text-sm text-graphite">{t("Project trash is empty.")}</p>}

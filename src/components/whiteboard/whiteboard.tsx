@@ -1,5 +1,6 @@
 "use client"
 
+import { InlineTypeTools } from "./inline-type-tools"
 import { useTranslations } from "@/lib/i18n/client"
 import "@xyflow/react/dist/style.css"
 
@@ -195,7 +196,6 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // Where the pointer is while it is over the canvas, for paste.
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const pasteCount = useRef(0)
-  const addCount = useRef(0)
   const filePicker = useRef<HTMLInputElement>(null)
   // Where the canvas was right-clicked to add a picture, while the file
   // dialog is open.
@@ -257,7 +257,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   useEffect(() => {
     if (!nodesInitialized || fittedFor.current === context.whiteboardId) return
     fittedFor.current = context.whiteboardId
-    if (browser && !context.focus) {
+    if (browser) {
       try {
         const saved = JSON.parse(localStorage.getItem("canvas-view:"+context.whiteboardId) ?? "null")
         if (saved && [saved.x,saved.y,saved.zoom].every(Number.isFinite) && saved.zoom>0) {
@@ -266,7 +266,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
         }
       } catch { /* Fit an invalid or missing viewport. */ }
     }
-    void flow.fitView(FIT_VIEW)
+    if (!context.focus) void flow.fitView(FIT_VIEW)
   }, [browser, nodesInitialized, context.whiteboardId, context.focus, flow])
 
   const motion = typeof matchMedia !== "undefined" && preferences.motion === "full" && matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduced" : preferences.motion
@@ -276,22 +276,54 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const node = flow.getInternalNode(id)
     const edge = flow.getEdge(id)
     if (!node && !edge) return
-    focused.current = id
     wb.setNodes(rows => rows.map(row => ({ ...row, selected: row.id === id })))
     wb.setEdges(rows => rows.map(row => ({ ...row, selected: row.id === id })))
     const target = node?.internals.positionAbsolute
-    if (target) void flow.setCenter(target.x + (node.measured.width ?? 0) / 2, target.y + (node.measured.height ?? 0) / 2, { zoom: 1, duration: duration(300) })
+    if (target) void flow.setCenter(target.x + (node.measured.width ?? 0) / 2, target.y + (node.measured.height ?? 0) / 2, { zoom: flow.getZoom(), duration: duration(240) })
     else if (edge) void flow.fitView({ ...FIT_VIEW, nodes: [{ id: edge.source }, { id: edge.target }], duration: duration(300) })
   })
   useEffect(() => {
     const id = context.focus
-    if (id && id !== focused.current && nodesInitialized) focusObject(id)
+    // Consume a route once. Subsequent sidebar clicks must win over the old URL.
+    if (!id) focused.current = null
+    else if (id !== focused.current && nodesInitialized && (flow.getInternalNode(id) || flow.getEdge(id))) {
+      focused.current = id
+      focusObject(id)
+    }
   }, [context.focus, flow, nodesInitialized, wb])
   useEffect(() => {
-    const onFocus = (event: Event) => focusObject((event as CustomEvent<string>).detail)
+    const onFocus = (event: Event) => {
+      focused.current = context.focus ?? null
+      focusObject((event as CustomEvent<string>).detail)
+    }
     window.addEventListener("zihuabu-outline-focus", onFocus)
     return () => window.removeEventListener("zihuabu-outline-focus", onFocus)
-  }, [])
+  }, [context.focus])
+
+  // A saved desktop viewport can put every object outside a smaller window.
+  // Respect deliberate panning. Only check on initial layout and size changes.
+  useEffect(() => {
+    const element = wrapper.current
+    if (!browser || !element || !nodesInitialized) return
+    let timer: ReturnType<typeof setTimeout>
+    const observer = new ResizeObserver(() => {
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        const { width, height } = element.getBoundingClientRect()
+        if (!width || !height) return
+        const view = flow.getViewport()
+        const visible = flow.getNodes().filter(n => !n.hidden && !n.parentId)
+        const intersects = visible.some(n => {
+          const x = n.position.x * view.zoom + view.x, y = n.position.y * view.zoom + view.y
+          return x < width - 12 && y < height - 12 &&
+            x + (n.measured?.width ?? 160) * view.zoom > 12 && y + (n.measured?.height ?? 64) * view.zoom > 12
+        })
+        if (visible.length && !intersects) void flow.fitView({...FIT_VIEW, duration: 0})
+      }, 340)
+    })
+    observer.observe(element)
+    return () => { observer.disconnect(); clearTimeout(timer) }
+  }, [browser, flow, nodesInitialized])
 
   function lock(next: boolean) {
     setLocked(provider.doc, next)
@@ -707,7 +739,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     if(k==="group"||k==="text"||k==="plain")return add(k,at)
     // A deliberate insertion point on an empty canvas takes priority over initial fit.
     if (at && browser && !wb.nodes.length) fittedFor.current=context.whiteboardId
-    const spot=at?flow.screenToFlowPosition(at):nextSpot()
+    const spot=at?flow.screenToFlowPosition(at):nextSpot(0)
     const frame=at?frameAt(spot):undefined
     const board=frame?.frame.board??context.whiteboardId
     const key=crypto.randomUUID(),id=frame?frame.id+"/"+key:key
@@ -824,7 +856,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   function saveTemplate(n:WbNode){
     const {title,width,height,shape,color,block,tags}=n
     try{
-      localStorage.setItem("canvas-block-template",JSON.stringify({title,richText:n.richText,note:n.note,fontSize:n.fontSize,textAlign:n.textAlign,fillHex:n.fillHex,strokeHex:n.strokeHex,fillOpacity:n.fillOpacity,width:width??200,height:height??80,shape,color,tags,block:block?.kind==="sync"?undefined:block?.kind==="records"?{...block,rows:[]}:block}))
+      localStorage.setItem("canvas-block-template",JSON.stringify({title,richText:n.richText,note:n.note,fontFamily:n.fontFamily,fontSize:n.fontSize,textAlign:n.textAlign,fillHex:n.fillHex,strokeHex:n.strokeHex,fillOpacity:n.fillOpacity,width:width??200,height:height??80,shape,color,tags,block:block?.kind==="sync"?undefined:block?.kind==="records"?{...block,rows:[]}:block}))
       toast.success(translate("Template saved."))
     }catch{toast.error(translate("This browser could not save the changes."))}
   }
@@ -884,21 +916,17 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   )
 
   // The middle of the canvas as it is on screen, for what + adds.
-  function nextSpot() {
+  function nextSpot(width = 160, height = 64) {
     const box = wrapper.current!.getBoundingClientRect()
-    const center = flow.screenToFlowPosition({
-      x: box.left + box.width / 2,
-      y: box.top + box.height / 2,
-    })
-    // Cascade repeated adds so they do not land exactly on top of each other.
-    const step = (addCount.current++ % 8) * 24
-    return { x: center.x + step, y: center.y + step }
+    const center = flow.screenToFlowPosition({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    if (!width) return center
+    return freeSpot(center,width,height,flow.getNodes().filter(n=>!n.parentId&&!n.hidden).map(boxOf))
   }
 
   // On the grid, as a dragged box would land: where the canvas was
   // right-clicked, or else the middle of the view.
   function add(kind: NodeKind, at: { x: number; y: number } | null = null) {
-    const spot = at ? flow.screenToFlowPosition(at) : nextSpot()
+    const spot = at ? flow.screenToFlowPosition(at) : nextSpot(DEFAULT_SIZE[kind].width ?? 160, DEFAULT_SIZE[kind].height ?? 64)
     const container = frameAt(spot)
     if (container) {
       const id = crypto.randomUUID()
@@ -916,6 +944,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const snap = (middle: number, side: number) => snapEnabled ? Math.round((middle - side / 2) / GRID) * GRID + side / 2 : middle
     const id=wb.addNode(kind, { x: snap(spot.x, width), y: snap(spot.y, height) }, browser ? { title: preferences.defaultName||translate(kind==="plain"?"Box":kind==="group"?"Group":"Text"), fontSize: preferences.fontSize === 13 ? undefined : preferences.fontSize } : undefined)
     selectOnly([id])
+    if (!at) bringIntoView(id,{x:spot.x-width/2,y:spot.y-height/2},{width,height},true)
     if(browser && kind==="plain" && !at)setNaming(id)
   }
 
@@ -985,7 +1014,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
       if (editable) toast.message(translate(LOCKED_MESSAGE))
       return
     }
-    void uploadFiles(files, at ? flow.screenToFlowPosition(at) : nextSpot())
+    void uploadFiles(files, at ? flow.screenToFlowPosition(at) : nextSpot(320,240))
   }
 
   const movingBetween = useRef(false)
@@ -1288,9 +1317,28 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   }
 
   function sampleStyle(node:WbNode) {
-    const {color,fillHex,fillOpacity,strokeHex,fontSize,textAlign,textStyle}=node
-    setBrush({color,fillHex,fillOpacity,strokeHex,fontSize,textAlign,textStyle})
+    const {color,fillHex,fillOpacity,strokeHex,fontFamily,fontSize,textAlign,textStyle}=node
+    setBrush({color,fillHex,fillOpacity,strokeHex,fontFamily,fontSize,textAlign,textStyle})
     setPalette(null)
+  }
+  const canGroup = browser && selectedNodes.length>1 && selectedNodes.every(n=>
+    !n.parentId && !n.data.port && !n.data.wb.topic && !n.data.wb.note?.locked && !n.data.wb.expanded &&
+    n.draggable!==false && n.data.wb.layer===selectedNodes[0].data.wb.layer)
+  function groupSelection(){
+    if(!canGroup || !canEdit)return
+    const boxes=selectedNodes.map(boxOf)
+    const x=Math.min(...boxes.map(n=>n.x))-24, y=Math.min(...boxes.map(n=>n.y))-48
+    const width=Math.max(...boxes.map(n=>n.x+n.width))-x+24
+    const height=Math.max(...boxes.map(n=>n.y+n.height))-y+24
+    const id=crypto.randomUUID()
+    nested.modify(context.whiteboardId,doc=>{
+      const rows=nodesMap(doc)
+      if(selectedNodes.some(n=>!rows.has(n.id)))return
+      rows.set(id,toYMap({kind:"group",title:translate("Group"),layer:selectedNodes[0].data.wb.layer,x,y,width,height}))
+      for(const n of selectedNodes)patchYMap(rows.get(n.id)!,{parentId:id,x:n.position.x-x,y:n.position.y-y})
+    })
+    setToolsOpen(false)
+    requestAnimationFrame(()=>selectOnly([id]))
   }
   function paintSelection(patch:Partial<WbNode>) {
     const byBoard=new Map<string,string[]>()
@@ -1484,7 +1532,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
   // site, then filled in with the page's title, description and picture
   // once the server has read it.
   async function addLink(url: string, at: { x: number; y: number } | null) {
-    const spot = at ? flow.screenToFlowPosition(at) : nextSpot()
+    const spot = at ? flow.screenToFlowPosition(at) : nextSpot(DEFAULT_SIZE.link.width ?? 320, LINK_PLAIN_HEIGHT)
     const width = DEFAULT_SIZE.link.width!
     const snap = (value: number) => Math.round(value / GRID) * GRID
     const site = new URL(url).hostname.replace(/^www\./, "")
@@ -1526,6 +1574,7 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
     const id = wb.addLinkedNode({ ...at, ...size, parentId: null }, { color: "default", shape: "rectangle" }, [])
     drawn.current = id
     selectOnly([id])
+    bringIntoView(id,at,size,true)
     setNaming(id)
   }
 
@@ -2175,6 +2224,9 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
               <rect x={proposal.x} y={proposal.y} width="160" height="64" rx="8" stroke="currentColor" strokeDasharray="6 5" fill="var(--sheet)" fillOpacity=".8"/>
             </svg>
           </ViewportPortal>}
+          {browser&&canEdit&&naming&&selectedId===naming&&selectedNodes.length===1&&canName(selectedNodes[0])&&
+            !selectedNodes[0].data.wb.note&&!selectedNodes[0].data.wb.block&&
+            <SelectionBar id={naming} close={()=>{}}><InlineTypeTools node={selectedNodes[0].data.wb} apply={paintSelection}/></SelectionBar>}
           {browser&&selectedId&&!panelOpen&&!naming&&!ring&&!menu&&!drawing&&!shapeToDraw&&!panning&&connecting===null&&!selectedNodes[0]?.dragging&&<SelectionBar key={selectedId} id={selectedNodes[0]?.id} edge={selectedEdges[0]} close={()=>setPalette(null)}>
             {canEdit&&selectedNodes[0]?.data.wb.note&&(()=>{
  const n=selectedNodes[0].data.wb,note=n.note!
@@ -2315,12 +2367,14 @@ function Canvas({ provider, editable, context, user, repository, breadcrumb }: W
                 {toolsOpen && <section className="absolute bottom-11 right-0 max-h-[min(60dvh,28rem)] w-72 max-w-[90vw] overflow-y-auto rounded-lg border border-rule bg-sheet p-3 text-sm shadow-md">
                   <p className="mb-2 font-medium">{translate(selectedNodes.length>1?"Arrange selection":"Arrange current canvas")}</p>
                   {selectedNodes.length>1&&selectedNodes.every(n=>n.parentId===selectedNodes[0].parentId && !n.data.port && n.draggable!==false)&&
-                    <div className="mb-3 grid grid-cols-3 gap-1 border-b border-rule pb-3">{alignments.map(method=>
+                    <div className="mb-3 grid grid-cols-3 gap-1 border-b border-rule pb-3">{alignments.filter((_,i)=>i<6||selectedNodes.length>2).map(method=>
                       <Button key={method} size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal px-1 text-xs" onClick={()=>{
                         const positions=alignBoxes(selectedNodes.map(boxOf),method)
                         nested.nodeChanges(selectedNodes.map((n,i)=>({id:n.id,type:"position",position:positions[i],dragging:false})))
                         setToolsOpen(false)
-                      }}>{translate(method)}</Button>)}</div>}
+                      }}>{translate(method)}</Button>)}
+                      {canGroup&&<Button size="sm" variant="outline" onClick={groupSelection}>{translate("Group cards")}</Button>}
+                    </div>}
                   <div className="grid grid-cols-3 gap-1">{layouts.filter(k=>k!=="Mind map").map(k=><Button key={k} variant="outline" size="sm" onClick={()=>applyLayout(k)}>{translate(k)}</Button>)}</div>
                   <label className="my-3 flex justify-between">{translate("Trace connections")}
                     <select value={trace} onChange={e=>setTrace(e.target.value as typeof trace)} className="bg-sheet">

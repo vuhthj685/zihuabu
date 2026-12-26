@@ -1,3 +1,4 @@
+import {testOutline} from "./test-outline.mjs"
 import {testSafety} from "./test-safety.mjs"
 import {testCanvasText} from "./test-canvas-text.mjs"
 import { testChildOutline } from "./test-child-outline.mjs"
@@ -425,6 +426,7 @@ try {
     await testCanvasText(browser, url, errors)
     await testChildOutline(browser, url, errors)
     await testSafety(browser, url, errors)
+    await testOutline(browser,url,errors)
   }
   if (process.env.BENCH) {
     const count = Number(process.env.BENCH)

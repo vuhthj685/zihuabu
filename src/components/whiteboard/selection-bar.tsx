@@ -133,12 +133,23 @@ export function SelectionBar({ id, edge, children, close }: { id?: string; edge?
     if (!el) return
     const reposition = () => place(el, id, edge)
     reposition()
-    const observer = new ResizeObserver(reposition)
-    observer.observe(el)
-    if (el.parentElement) observer.observe(el.parentElement)
-    const menu = el.querySelector("[data-selection-popup]")
-    if (menu) observer.observe(menu)
-    return () => observer.disconnect()
+    // Positioning can change how a toolbar wraps. Don't mutate the observed
+    // sizes within the same ResizeObserver delivery (notably on WebKit).
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(reposition)
+    })
+    // React Flow can mount this bar during its own node measurement.
+    // Subscribe on the next frame so the shallower parent is observed
+    // outside that delivery. Initial placement above stays synchronous.
+    frame = requestAnimationFrame(() => {
+      observer.observe(el)
+      if (el.parentElement) observer.observe(el.parentElement)
+      const menu = el.querySelector("[data-selection-popup]")
+      if (menu) observer.observe(menu)
+    })
+    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
   }, [id, edge, transform, children])
   useLayoutEffect(() => {
     const el = ref.current

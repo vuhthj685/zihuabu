@@ -55,6 +55,7 @@ export type WbNode = {
   compactPreview?: boolean
   ink?: number[]
   penWidth?: number
+  fontFamily?: "sans-serif" | "serif" | "monospace"
   fontSize?: number
   textAlign?: "left" | "center" | "right"
   textStyle?: "normal" | "bold" | "italic"
@@ -253,6 +254,7 @@ export function readNode(id: string, map: Y.Map<unknown>): WbNode {
     ...(numberOrNull(map, "rotation") !== null ? { rotation: number(map, "rotation", 0) % 360 } : {}),
     ...(Array.isArray(ink) && ink.length >= 4 && ink.length <= 12000 && ink.length % 2 === 0 && ink.every(Number.isFinite)
       ? { ink, penWidth: Math.max(1, Math.min(24, number(map, "penWidth", 3))) } : {}),
+    ...(textOrNull(map, "fontFamily") ? { fontFamily: pick(map, "fontFamily", ["sans-serif","serif","monospace"] as const, "sans-serif") } : {}),
     ...(numberOrNull(map, "fontSize") !== null ? { fontSize: Math.max(8, Math.min(64, number(map, "fontSize", 14))) } : {}),
     ...(textOrNull(map, "textAlign") ? { textAlign: pick(map, "textAlign", ["left", "center", "right"] as const, "left") } : {}),
     ...(textOrNull(map, "textStyle") ? { textStyle: pick(map, "textStyle", ["normal", "bold", "italic"] as const, "normal") } : {}),
